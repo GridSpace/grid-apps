@@ -22,7 +22,8 @@ const cfil = clib.PolyFillType;
 const ts_eps = 0.01;
 const linearClearWallGap = 0.05;
 const linearClearWallGapToolFactor = 0.05;
-const surfaceSlopeMerge = true;
+// TODO: bound accumulated 3D deviation before merging; slope comparisons can flatten curves.
+const surfaceSlopeMerge = false;
 const surfaceSlopeMergeEps = 0.01;
 const surfaceSlopeMergeFlatEps = 0.05;
 const surfaceSlopeMergeColinearEps = 0.01;
@@ -111,7 +112,8 @@ class OpArea extends CamOp {
 
         // connect open poly edge segments into closed loops (when possible)
         // surface and edge selections produce open polygons by default
-        polys = POLY.nest(POLY.reconnect(polys, false));
+        polys = POLY.reconnect(polys, false);
+        polys = [ ...polys.filter(p => p.isOpen()), ...POLY.nest(polys.filter(p => p.isClosed())) ];
 
         // gather surface selections
         if (!op.shadow) {
@@ -140,13 +142,17 @@ class OpArea extends CamOp {
 
         // smoothing for jaggies usually caused by vertical walls
         if (smoothVal) {
-            polys = polys.map(poly => POLY.offset(POLY.offset([ poly ], smoothVal), -smoothVal)).flat();
-            POLY.setZ(polys, aminz);
+            let open = polys.filter(p => p.isOpen());
+            let closed = polys.filter(p => p.isClosed())
+                .map(poly => POLY.offset(POLY.offset([ poly ], smoothVal), -smoothVal)).flat();
+            POLY.setZ(closed, aminz);
+            polys = [ ...open, ...closed ];
         }
 
         // expand selections (flattens z variable polys)
         if (Math.abs(expand) > 0) {
-            let nupolys = polys.filter(p => p.open); // set aside open
+            let open = polys.filter(p => p.isOpen());
+            let nupolys = [];
             for (let p of polys.filter(p => !p.open)) {
                 let expanded = POLY.expand([ p ], expand);
                 if (expanded) {
@@ -156,11 +162,11 @@ class OpArea extends CamOp {
             }
             // polys = nupolys;
             // re-merge after expansion in case it produces overlap
-            polys = POLY.union(nupolys, 0.00001, true);
+            polys = [ ...open, ...POLY.union(nupolys, 0.00001, true) ];
         }
 
         // filter out invalid polys
-        polys = polys.filter(p => p && p.length > 2);
+        polys = polys.filter(p => p && p.length >= (p.isOpen() && mode === 'trace' ? 2 : 3));
 
         // process each area separately
         let proc = 0;
