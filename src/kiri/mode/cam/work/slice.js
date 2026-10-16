@@ -35,29 +35,9 @@ export function cam_slice_pre(settings) {
 export async function cam_slice(settings, widget, onupdate, ondone) {
     if (widget.track.synth) return ondone();
 
-    // get tab widgets for this specific widget
+    // Keep tab meshes separate: concatenating overlapping solids can cancel
+    // coincident slice lines and loses the tabs' individual height ranges.
     let tabW = widget.group.filter(w => w != widget && w.track.tabOwner === widget.id);
-
-    // merge overlapping tabs
-    for (let i=0; i<tabW.length; i++) {
-        for (let j=i+1; j<tabW.length; j++) {
-            let t1 = tabW[i];
-            let t2 = tabW[j];
-            let b1 = t1.mesh.getBoundingBox();
-            let b2 = t2.mesh.getBoundingBox();
-            if (b1.intersectsBox(b2)) {
-                let a = t1.getVertices().array;
-                let b = t2.getVertices().array;
-                let arr = new Float32Array(a.length + b.length);
-                arr.set(a, 0);
-                arr.set(b, a.length);
-                t1.loadVertices(arr);
-                t2.del = true;
-            }
-        }
-    }
-    // filter merged tabs
-    tabW = tabW.filter(tw => !tw.del);
 
     let proc = settings.process,
         camOps = widget.camops = [],
@@ -230,20 +210,26 @@ export async function cam_slice(settings, widget, onupdate, ondone) {
     let tracker = setSliceTracker({ rotation: 0 });
 
     async function updateTab(tab) {
-        tab.setAxisIndex(isIndexed ? -axisIndex : 0)
+        tab.setAxisIndex(isIndexed ? -axisIndex : 0);
         let ts = new cam_slicer(tab);
-        let si = Object.keys(ts.zList).map(k => parseFloat(k));
-        si = [ ...si.map(v => v-0.01), ...si.map(v => v+0.01) ];
-        let zt = Math.max(...si);
-        let zb = Math.min(...si);
-        let shadow;
-        await ts.slice(si, { each: data => {
-            if (shadow) {
-                shadow = POLY.union([...shadow, ...data.polys]);
-            } else {
-                shadow = data.polys;
+        let zt = ts.bounds.max.z;
+        let zb = ts.bounds.min.z;
+        if (!Number.isFinite(zt) || !Number.isFinite(zb) || zt <= zb) {
+            throw new Error(`CAM tab ${tab.id} has no valid Z range (${zb}, ${zt})`);
+        }
+        let inset = Math.min(0.01, (zt - zb) / 4);
+        let levels = Object.keys(ts.zList).map(Number);
+        let si = [ ...levels.map(z => z - inset), ...levels.map(z => z + inset), (zt + zb) / 2 ];
+        si = [ ...new Set(si.map(z => Math.max(zb + inset, Math.min(zt - inset, z)))) ];
+        let shadow = [];
+        await ts.slice(si, { flatoff: 0, each: data => {
+            if (data.polys?.length) {
+                shadow = shadow.length ? POLY.union([...shadow, ...data.polys]) : data.polys;
             }
         }});
+        if (!shadow.length) {
+            throw new Error(`CAM tab ${tab.id} produced no outline between Z ${zb} and ${zt}`);
+        }
         return {
             top: zt,
             poly: shadow[0],
