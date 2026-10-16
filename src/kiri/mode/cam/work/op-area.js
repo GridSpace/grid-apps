@@ -55,6 +55,23 @@ class OpArea extends CamOp {
             widget.getGeoVertices({ unroll: true, translate: true }) :
             undefined;
 
+        if (vertices && tabs?.length) {
+            // Include tab tops in terrain so tool collision protects the full footprint.
+            let tabVertices = [];
+            for (let tab of tabs) {
+                for (let triangle of tab.poly.earcut()) {
+                    triangle.setCounterClockwise();
+                    for (let point of triangle.points) {
+                        tabVertices.push(point.x, point.y, tab.top);
+                    }
+                }
+            }
+            let terrain = new Float32Array(vertices.length + tabVertices.length);
+            terrain.set(vertices);
+            terrain.set(tabVertices, vertices.length);
+            vertices = terrain;
+        }
+
         // also updates tab offsets
         setToolDiam(toolDiam);
 
@@ -445,6 +462,11 @@ class OpArea extends CamOp {
                 let wbounds = bounds.clone().expandByVector({ x: toolDiam/2, y: toolDiam/2, z: 0 });
                 wbounds.min.z = zBottom;
                 wbounds.max.z = zTop;
+                for (let tab of tabs ?? []) {
+                    for (let point of tab.poly.points) {
+                        wbounds.expandByPoint({ x: point.x, y: point.y, z: tab.top });
+                    }
+                }
                 await raster.loadTool({
                     sparseData: toolData
                 });
