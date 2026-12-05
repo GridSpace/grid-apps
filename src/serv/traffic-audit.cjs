@@ -6,15 +6,18 @@ const { monitorEventLoopDelay, performance } = require('node:perf_hooks');
 const HISTORY_SECONDS = 60;
 const CAPTURE_SECONDS = 30;
 const SLOW_MS = 5000;
+const STALL_MS = 500;
+const TICK_MS = 1000;
 const SAMPLE_LIMIT = 24;
 const TRACKED_LIMIT = 1024;
 const SLOW_DETAIL_LIMIT = 32;
+const WS_SENDER_LIMIT = 64;
 const REPORT_LIMIT = 4;
 const recorder = Symbol.for('gridspace.traffic-audit');
+const pong = Buffer.from('pong');
 
 module.exports = function startTrafficAudit(logDir) {
-    if (globalThis[recorder]) return;
-    globalThis[recorder] = true;
+    if (globalThis[recorder]) return globalThis[recorder];
 
     const directory = path.resolve(logDir, 'traffic-audit');
     const instance = /^\d{1,9}$/.test(process.env.NODE_APP_INSTANCE) ? process.env.NODE_APP_INSTANCE : '0';
@@ -24,6 +27,9 @@ module.exports = function startTrafficAudit(logDir) {
     loopDelay.enable();
 
     let inFlight = 0;
+    let activeSockets = 0;
+    let webSocket = socketCounters();
+    const senders = new Map();
     let incident;
     let writing = false;
     let lastTick = performance.now();
@@ -65,22 +71,29 @@ module.exports = function startTrafficAudit(logDir) {
             .finally(() => { writing = false });
     }
 
-    function markSlow(entry, now) {
-        entry.reported = true;
+    function captureIncident(trigger, now) {
         const bucket = getBucket(now);
         if (incident && bucket.second > incident.triggerSecond + CAPTURE_SECONDS) finishIncident();
         if (!incident) {
             incident = {
+                trigger,
                 triggerSecond: bucket.second,
                 inFlightAtTrigger: inFlight,
+                activeSocketsAtTrigger: activeSockets,
                 oldestAtTrigger: Array.from(tracked.values()).slice(0, 16).map(item => ({
                     ...item.details, ageMs: Math.round(now - item.started)
                 })),
                 slowCount: 0,
+                stallCount: 0,
                 slowRequests: [],
                 seconds: Array.from(timeline.values())
             };
         }
+    }
+
+    function markSlow(entry, now) {
+        entry.reported = true;
+        captureIncident('slow-http', now);
         incident.slowCount++;
         if (incident.slowRequests.length < SLOW_DETAIL_LIMIT) {
             entry.slow = {
@@ -135,17 +148,70 @@ module.exports = function startTrafficAudit(logDir) {
         response.once('close', complete);
     });
 
+    function observeWebSocket(handler) {
+        return (ws, request) => {
+            const sender = describeRequest(request, request.socket);
+            const key = JSON.stringify([sender.host, sender.path, sender.peer, sender.cfConnectingIp]);
+            activeSockets++;
+            webSocket.opened++;
+
+            ws.once('close', () => {
+                activeSockets--;
+                webSocket.closed++;
+            });
+            ws.on('message', (data, isBinary) => {
+                const bytes = Array.isArray(data) ? data.reduce((size, fragment) => size + fragment.length, 0) :
+                    data.byteLength ?? data.size;
+                webSocket.messages++;
+                webSocket.bytes += bytes;
+                // ws delivers text messages as Buffers. Site telemetry sends an application-level pong.
+                if (!isBinary && bytes === pong.length && data.equals(pong)) {
+                    webSocket.heartbeats++;
+                    return;
+                }
+                if (!isBinary && data[0] === 123) webSocket.jsonMessages++;
+
+                let count = senders.get(key);
+                if (!count) {
+                    if (senders.size >= WS_SENDER_LIMIT) {
+                        webSocket.unattributedMessages++;
+                        webSocket.unattributedBytes += bytes;
+                        return;
+                    }
+                    count = { ...sender, messages: 0, bytes: 0 };
+                    senders.set(key, count);
+                }
+                count.messages++;
+                count.bytes += bytes;
+            });
+            return handler(ws, request);
+        };
+    }
+
     setInterval(() => {
         const now = performance.now();
         const bucket = getBucket(now);
         const cpu = process.cpuUsage();
+        const intervalMs = Math.round(now - lastTick);
+        const timerDelayMs = Math.max(0, intervalMs - TICK_MS);
         bucket.process = {
-            intervalMs: Math.round(now - lastTick),
+            intervalMs,
+            timerDelayMs,
             cpuUserMs: (cpu.user - lastCpu.user) / 1000,
             cpuSystemMs: (cpu.system - lastCpu.system) / 1000,
             eventLoopP99Ms: loopDelay.count ? loopDelay.percentile(99) / 1e6 : null,
             eventLoopMaxMs: loopDelay.count ? loopDelay.max / 1e6 : null
         };
+        const sources = [...senders.values()];
+        bucket.webSocket ??= [];
+        bucket.webSocket.push({
+            ...webSocket,
+            active: activeSockets,
+            topByMessages: sources.sort((a, b) => b.messages - a.messages).slice(0, 5),
+            topByBytes: sources.sort((a, b) => b.bytes - a.bytes).slice(0, 5)
+        });
+        webSocket = socketCounters();
+        senders.clear();
         loopDelay.reset();
         lastTick = now;
         lastCpu = cpu;
@@ -154,12 +220,26 @@ module.exports = function startTrafficAudit(logDir) {
             finishIncident();
         }
 
+        if (timerDelayMs >= STALL_MS || bucket.process.eventLoopMaxMs >= STALL_MS) {
+            captureIncident('event-loop-stall', now);
+            incident.stallCount++;
+        }
+
         for (const entry of tracked.values()) {
             if (now - entry.started < SLOW_MS) break;
             if (!entry.reported) markSlow(entry, now);
         }
-    }, 1000).unref();
+    }, TICK_MS).unref();
+
+    return globalThis[recorder] = { observeWebSocket };
 };
+
+function socketCounters() {
+    return {
+        opened: 0, closed: 0, messages: 0, bytes: 0, heartbeats: 0, jsonMessages: 0,
+        unattributedMessages: 0, unattributedBytes: 0
+    };
+}
 
 function describeRequest(request, socket) {
     const headers = request.headers;
@@ -221,5 +301,5 @@ async function saveReport(directory, instance, report) {
     const temporary = path.join(directory, `.incident-${instance}.tmp`);
     await fs.writeFile(temporary, JSON.stringify(report), { mode: 0o600 });
     await fs.rename(temporary, file);
-    console.log(`[traffic-audit] ${report.slowCount} slow request(s) recorded in ${file}`);
+    console.log(`[traffic-audit] ${report.slowCount} slow request(s), ${report.stallCount} event-loop stall(s) recorded in ${file}`);
 }

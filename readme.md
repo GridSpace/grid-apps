@@ -92,9 +92,11 @@ npm run dev
 
 ## Origin traffic reports
 
-The Node server starts recording when it loads `gs-apps`. With PM2, pull the update and restart the existing process. About 30 seconds after an HTTP response crosses five seconds, look for a `[traffic-audit]` entry in the PM2 log with the report path. Reports rotate through four JSON files per PM2 instance under `logs/traffic-audit/`, or under the directory supplied with `--logs`.
+The Node server starts recording when it loads `gs-apps`. With PM2, pull the update and restart the existing process. A response open for five seconds or an event-loop delay of at least 500 ms triggers a report. About 30 seconds after the trigger, look for a `[traffic-audit]` entry in the PM2 log with the report path. Reports rotate through four JSON files per PM2 instance under `logs/traffic-audit/`, or under the directory supplied with `--logs`.
 
 Each report includes up to 60 seconds before the trigger and 30 seconds after it. Compare request arrivals, completions, disconnects, in-flight counts, CPU time, and event-loop delay in the `seconds` timeline. The top paths and sources are estimates based on up to 24 sampled requests per second. `untracked` counts arrivals beyond the 1,024 concurrent requests eligible to trigger an incident. Cloudflare headers are recorded as received, alongside the socket peer. The samples omit query strings and request bodies.
+
+Each reporting interval also counts sockets opened through `gs-apps`, active sockets, closes, incoming messages and payload bytes, application-level `pong` messages, and text messages beginning with a JSON object. The sender lists rank non-heartbeat traffic from up to 64 sources per interval by message count and by bytes. Traffic beyond that limit still counts toward the totals and appears under `unattributedMessages` and `unattributedBytes`. The recorder saves counts and sender metadata without retaining message payloads.
 
 ## TrueNAS Via YAML
 

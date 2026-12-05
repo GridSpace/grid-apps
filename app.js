@@ -45,6 +45,7 @@ let dir;
 let log;
 let pre;
 let store;
+let trafficAudit;
 
 const EventEmitter = require('events');
 class AppEmitter extends EventEmitter {}
@@ -82,7 +83,7 @@ function init(mod) {
     const inElectron = isElectron || ENV.electron;
 
     if (!inElectron && !ENV.dryrun) {
-        require('./src/serv/traffic-audit.cjs')(ENV.logs || 'logs');
+        trafficAudit = require('./src/serv/traffic-audit.cjs')(ENV.logs || 'logs');
     }
 
     startTime = time();
@@ -365,7 +366,9 @@ function initModule(mod, file, dir) {
             reply: quickReply
         },
         ws: {
-            register: mod.wss
+            register(route, handler) {
+                return mod.wss(route, trafficAudit ? trafficAudit.observeWebSocket(handler) : handler);
+            }
         },
         inject(code, file, opt = {}) {
             const path = mod.dir + '/' + dir + '/' + file;
