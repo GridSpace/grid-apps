@@ -81,6 +81,10 @@ function init(mod) {
     const ENV = mod.env;
     const inElectron = isElectron || ENV.electron;
 
+    if (!inElectron && !ENV.dryrun) {
+        require('./src/serv/traffic-audit.cjs')(ENV.logs || 'logs');
+    }
+
     startTime = time();
     lastmod = mod.util.lastmod;
     logger = mod.log;
@@ -165,6 +169,7 @@ function init(mod) {
         });
     }
     mod.add(addAppHeaders);
+    mod.add(hideServerSource);
     mod.static("/lib/", "alt");
     mod.static("/lib/", "src");
     mod.static("/obj/", "web/obj");
@@ -618,6 +623,22 @@ function cookieValue(cookie,key) {
     } else {
         return null;
     }
+}
+
+function hideServerSource(req, res, next) {
+    if (!req.url.startsWith('/lib/')) return next();
+
+    let pathname;
+    try {
+        const relativePath = req.url.slice('/lib/'.length).split(/[?#]/, 1)[0];
+        pathname = PATH.normalize('/' + decodeURIComponent(relativePath));
+    } catch {
+        return next();
+    }
+    if (/^[\\/]serv(?:[\\/]|$)/i.test(pathname)) {
+        return http.reply404(req, res);
+    }
+    next();
 }
 
 function addAppHeaders(req, res, next) {

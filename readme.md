@@ -90,6 +90,12 @@ npm run setup
 npm run dev
 ```
 
+## Origin traffic reports
+
+The Node server starts recording when it loads `gs-apps`. With PM2, pull the update and restart the existing process. About 30 seconds after an HTTP response crosses five seconds, look for a `[traffic-audit]` entry in the PM2 log with the report path. Reports rotate through four JSON files per PM2 instance under `logs/traffic-audit/`, or under the directory supplied with `--logs`.
+
+Each report includes up to 60 seconds before the trigger and 30 seconds after it. Compare request arrivals, completions, disconnects, in-flight counts, CPU time, and event-loop delay in the `seconds` timeline. The top paths and sources are estimates based on up to 24 sampled requests per second. `untracked` counts arrivals beyond the 1,024 concurrent requests eligible to trigger an incident. Cloudflare headers are recorded as received, alongside the socket peer. The samples omit query strings and request bodies.
+
 ## TrueNAS Via YAML
 
 `Apps > Discover Apps > Install via YAML`
