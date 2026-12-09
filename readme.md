@@ -98,6 +98,8 @@ Each report includes up to 60 seconds before the trigger and 30 seconds after it
 
 Each reporting interval also counts sockets opened through `gs-apps`, active sockets, closes, incoming messages and payload bytes, application-level `pong` messages, and text messages beginning with a JSON object. The sender lists rank non-heartbeat traffic from up to 64 sources per interval by message count and by bytes. Traffic beyond that limit still counts toward the totals and appears under `unattributedMessages` and `unattributedBytes`. The recorder saves counts and sender metadata without retaining message payloads.
 
+`seconds[].netDbScans` records the start, completion or failure, elapsed milliseconds, and record count of the NetDB scans used by CAM, Onshape, and sync cleanup. Match events by scan ID and use the app name to identify overlapping scans from different versions. `netDbScansAtTrigger` and `netDbScansAtSave` include scans still running at those points, even if they started before the captured window. Timing covers the list operation, including its record callbacks. The audit retains no record contents.
+
 ## TrueNAS Via YAML
 
 `Apps > Discover Apps > Install via YAML`

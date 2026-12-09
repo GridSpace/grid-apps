@@ -51,7 +51,7 @@ const EventEmitter = require('events');
 class AppEmitter extends EventEmitter {}
 const events = new AppEmitter();
 
-netdb.create = async function(map = {}) {
+async function createNetdb(map = {}) {
     if (util.isfile(map.conf)) {
         Object.assign(map, JSON.parse(fs.readFileSync(map.conf)));
     }
@@ -65,17 +65,24 @@ netdb.create = async function(map = {}) {
     }
     logger.log({ netdb: map.host, user: map.user, base: map.base });
     return client;
-};
+}
 
-function getStore() {
-    return store || (store = netdb.create({
+netdb.create = createNetdb;
+
+function getStore(app) {
+    return store || (store = createNetdb({
         host: "localhost",
         port: 1336,
         user: "kiri",
         pass: "kiri",
         base: "gs-kiri",
         conf: `${util.confdir()}/ndb_kiri.json`
-    }));
+    }).then(client => observeNetDbScans(client, app, 'cam-anim')));
+}
+
+function observeNetDbScans(client, app, moduleName) {
+    trafficAudit?.observeNetDbScans?.(client, app, moduleName);
+    return client;
 }
 
 function init(mod) {
@@ -296,9 +303,19 @@ function loadModule(mod, dir) {
 
 // load module and call returned function with helper object
 function initModule(mod, file, dir) {
+    const app = mod.meta.name || PATH.basename(PATH.resolve(mod.dir));
+    const moduleName = PATH.basename(dir);
+    let moduleNetdb = netdb;
+    if (trafficAudit?.observeNetDbScans && (moduleName === 'app-oshp' || moduleName === 'ext-sync')) {
+        moduleNetdb = class extends netdb {
+            static async create(settings) {
+                return observeNetDbScans(await createNetdb(settings), app, moduleName);
+            }
+        };
+    }
     logger.log({ module: file, dir });
     require_fresh(file)({
-        get store() { return getStore() },
+        get store() { return getStore(app) },
         // express functions added here show up at "/api/" url root
         api,
         adm: {
@@ -318,7 +335,7 @@ function initModule(mod, file, dir) {
         pkg: {
             agent,
             moment,
-            netdb,
+            netdb: moduleNetdb,
         },
         mod: mods,
         util: {

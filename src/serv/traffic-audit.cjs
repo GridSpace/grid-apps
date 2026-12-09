@@ -12,9 +12,15 @@ const SAMPLE_LIMIT = 24;
 const TRACKED_LIMIT = 1024;
 const SLOW_DETAIL_LIMIT = 32;
 const WS_SENDER_LIMIT = 64;
+const SCAN_LIMIT = 64;
 const REPORT_LIMIT = 4;
 const recorder = Symbol.for('gridspace.traffic-audit');
 const pong = Buffer.from('pong');
+const scanPrefixes = {
+    'app-oshp': ['session/'],
+    'cam-anim': ['/cam-anim/'],
+    'ext-sync': ['/mail/', '/pend/']
+};
 
 module.exports = function startTrafficAudit(logDir) {
     if (globalThis[recorder]) return globalThis[recorder];
@@ -23,6 +29,7 @@ module.exports = function startTrafficAudit(logDir) {
     const instance = /^\d{1,9}$/.test(process.env.NODE_APP_INSTANCE) ? process.env.NODE_APP_INSTANCE : '0';
     const timeline = new Map();
     const tracked = new Map();
+    const activeScans = new Map();
     const loopDelay = monitorEventLoopDelay({ resolution: 20 });
     loopDelay.enable();
 
@@ -32,6 +39,7 @@ module.exports = function startTrafficAudit(logDir) {
     const senders = new Map();
     let incident;
     let writing = false;
+    let nextScanId = 0;
     let lastTick = performance.now();
     let lastCpu = process.cpuUsage();
 
@@ -59,7 +67,12 @@ module.exports = function startTrafficAudit(logDir) {
     }
 
     function finishIncident() {
-        const report = { ...incident, pid: process.pid, ...summarize(incident.seconds) };
+        const report = {
+            ...incident,
+            pid: process.pid,
+            netDbScansAtSave: snapshotScans(performance.now()),
+            ...summarize(incident.seconds)
+        };
         incident = undefined;
         if (writing) {
             console.error('[traffic-audit] Skipped an incident while the previous report was still being written');
@@ -80,6 +93,7 @@ module.exports = function startTrafficAudit(logDir) {
                 triggerSecond: bucket.second,
                 inFlightAtTrigger: inFlight,
                 activeSocketsAtTrigger: activeSockets,
+                netDbScansAtTrigger: snapshotScans(now),
                 oldestAtTrigger: Array.from(tracked.values()).slice(0, 16).map(item => ({
                     ...item.details, ageMs: Math.round(now - item.started)
                 })),
@@ -188,6 +202,79 @@ module.exports = function startTrafficAudit(logDir) {
         };
     }
 
+    function snapshotScans(now) {
+        return Array.from(activeScans.values(), scan => ({
+            ...scan.details,
+            elapsedMs: Math.round(now - scan.started),
+            records: scan.records
+        }));
+    }
+
+    function observeNetDbScans(client, app, moduleName) {
+        const { list } = client;
+        const prefixes = scanPrefixes[moduleName];
+
+        client.list = function(options, onRecord, flags) {
+            const prefix = options?.pre;
+            if (typeof onRecord !== 'function' || !prefixes.includes(prefix)) {
+                return list.apply(this, arguments);
+            }
+
+            const started = performance.now();
+            if (activeScans.size >= SCAN_LIMIT) {
+                const bucket = getBucket(started);
+                bucket.netDbScansUntracked = (bucket.netDbScansUntracked || 0) + 1;
+                return list.apply(this, arguments);
+            }
+
+            const id = ++nextScanId;
+            const details = { id, app, module: moduleName, prefix, startedAtMs: Math.round(performance.timeOrigin + started) };
+            const scan = { details, started, records: 0 };
+            activeScans.set(id, scan);
+            addScanEvent(started, { ...details, phase: 'started' });
+
+            const finish = phase => {
+                const now = performance.now();
+                activeScans.delete(id);
+                addScanEvent(now, {
+                    ...details,
+                    phase,
+                    finishedAtMs: Math.round(performance.timeOrigin + now),
+                    elapsedMs: Math.round(now - started),
+                    records: scan.records
+                });
+            };
+
+            let result;
+            try {
+                result = list.call(this, options, function() {
+                    scan.records++;
+                    return onRecord.apply(this, arguments);
+                }, flags);
+            } catch (error) {
+                finish('failed');
+                throw error;
+            }
+            return result.then(value => {
+                finish('finished');
+                return value;
+            }, error => {
+                finish('failed');
+                throw error;
+            });
+        };
+    }
+
+    function addScanEvent(now, event) {
+        const bucket = getBucket(now);
+        bucket.netDbScans ??= [];
+        if (bucket.netDbScans.length < SCAN_LIMIT) {
+            bucket.netDbScans.push(event);
+        } else {
+            bucket.netDbScanEventsDropped = (bucket.netDbScanEventsDropped || 0) + 1;
+        }
+    }
+
     setInterval(() => {
         const now = performance.now();
         const bucket = getBucket(now);
@@ -231,7 +318,7 @@ module.exports = function startTrafficAudit(logDir) {
         }
     }, TICK_MS).unref();
 
-    return globalThis[recorder] = { observeWebSocket };
+    return globalThis[recorder] = { observeWebSocket, observeNetDbScans };
 };
 
 function socketCounters() {
