@@ -461,8 +461,14 @@ class OpArea extends CamOp {
                         if (tab_shadows) tool_shadow.push(...tab_shadows);
                     }
                     POLY.setWinding(outs.filter(poly => !poly.isOpen()), direction === 'climb');
-                    // store travel boundary that triggers up and over moves
-                    slice.tool_shadow = [ area, ...shadow, ...tool_shadow ];
+                    // store travel boundary that triggers up and over moves.
+                    // Only include the raw `area` polygon when `limitPocket` restricts all
+                    // toolpaths strictly inside `area`; otherwise toolpaths expand outside
+                    // `area` into open air by toolRadius and concentric stepovers legitimately
+                    // cross `area`'s open-air edges (solid walls remain in `shadow` and `tool_shadow`).
+                    slice.tool_shadow = op.limitPocket
+                        ? [ area, ...shadow, ...tool_shadow ]
+                        : [ ...shadow, ...tool_shadow ];
                     slice.camLines = outs;
                     zroc += zinc;
                     lzo = z;
