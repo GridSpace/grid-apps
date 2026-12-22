@@ -468,10 +468,11 @@ class OpArea extends CamOp {
                 let wbounds = bounds.clone().expandByVector({ x: toolDiam/2, y: toolDiam/2, z: 0 });
                 wbounds.min.z = zBottom;
                 wbounds.max.z = zTop;
+                // Tab tops are already in the terrain. Distant tabs must not
+                // enlarge the XY grid beyond the area and its tool margin.
                 for (let tab of tabs ?? []) {
-                    for (let point of tab.poly.points) {
-                        wbounds.expandByPoint({ x: point.x, y: point.y, z: tab.top });
-                    }
+                    wbounds.min.z = Math.min(wbounds.min.z, tab.top);
+                    wbounds.max.z = Math.max(wbounds.max.z, tab.top);
                 }
                 await raster.loadTool({
                     sparseData: toolData
