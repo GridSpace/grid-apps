@@ -295,7 +295,8 @@ export function createPopOps() {
         rate: 'camLevelSpeed',
         down: 'camLevelDown',
         inset: 'camLevelInset',
-        stock: 'camLevelStock'
+        stock: 'camLevelStock',
+        sr_type: 'camLevelType'
     }).inputs = {
         tool: UC.newSelect(LANG.cc_tool, {}, "tools"),
         sep: UC.newBlank({ class: "pop-sep" }),
@@ -305,6 +306,7 @@ export function createPopOps() {
         rate: UC.newInput(LANG.cc_feed_s, { title: LANG.cc_feed_l, convert: toInt, units }),
         down: UC.newInput(LANG.cc_loff_s, { title: LANG.cc_loff_l, convert: toFloat, units }),
         inset: UC.newInput(LANG.cc_lxyo_s, { title: LANG.cc_lxyo_l, convert: toFloat, units, show: () => !env.popOp.level.rec.stock }),
+        sr_type: UC.newSelect(LANG.cr_cpat_s, { title: LANG.cr_cpat_l }, "surftyp"),
         sep: UC.newBlank({ class: "pop-sep" }),
         stock: UC.newBoolean(LANG.cc_lsto_s, undefined, { title: LANG.cc_lsto_l }),
     };
@@ -416,10 +418,12 @@ export function createPopOps() {
         inside: 'camContourIn',
         clipto: 'camStockClipTo',
         filter: 'camContourFilter',
-        axis: 'X'
+        axis: 'X',
+        shape: 'camContourShape'
     }).inputs = {
         tool: UC.newSelect(LANG.cc_tool, {}, "tools"),
-        axis: UC.newSelect(LANG.cd_axis, {}, "xyaxis"),
+        axis: UC.newSelect(LANG.cd_axis, { trigger: true }, "xyaxis"),
+        shape: UC.newSelect(LANG.cf_shpe_s, { title: LANG.cf_shpe_l, show: () => env.poppedRec.axis === 'Radial' }, "crshape"),
         sep: UC.newBlank({ class: "pop-sep" }),
         spindle: UC.newInput(LANG.cc_spnd_s, { title: LANG.cc_spnd_l, convert: toInt, show: hasSpindle }),
         rate: UC.newInput(LANG.cc_feed_s, { title: LANG.cc_feed_l, convert: toInt, units }),
@@ -543,7 +547,9 @@ export function createPopOps() {
         smooth: 'camPocketSmooth',
         refine: 'camPocketRefine',
         follow: 'camPocketFollow',
+        clearing: 'camPocketClear',
         contour: 'camPocketContour',
+        sr_type: 'camPocketSurface',
         outline: 'camPocketOutline',
         ov_topz: 0,
         ov_botz: 0,
@@ -563,6 +569,8 @@ export function createPopOps() {
         follow: UC.newInput(LANG.cp_foll_s, { title: LANG.cp_foll_l, convert: toFloat }),
         sep: UC.newBlank({ class: "pop-sep" }),
         contour: UC.newBoolean(LANG.cp_cont_s, undefined, { title: LANG.cp_cont_s }),
+        clearing: UC.newSelect(LANG.cr_cpat_s, { title: LANG.cr_cpat_l, show: () => !env.poppedRec.contour }, "roughclear"),
+        sr_type: UC.newSelect(LANG.cr_cpat_s, { title: LANG.cr_cpat_l, show: () => env.poppedRec.contour }, "surftyp"),
         outline: UC.newBoolean(LANG.cp_outl_s, undefined, { title: LANG.cp_outl_l }),
         exp: UC.newExpand("feeds & speeds", { }),
         spindle: UC.newInput(LANG.cc_spnd_s, { title: LANG.cc_spnd_l, convert: toInt, show: hasSpindle }),

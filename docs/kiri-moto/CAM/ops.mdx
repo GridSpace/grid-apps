@@ -58,6 +58,12 @@ The Level op creates a flat-surface clearing toolpath across a selected area. It
 - Creating uniform faces on complex objects
 - Clearing large areas with consistent depth quickly
 
+#### Pattern Options
+
+- **linear**: Parallel zig-zag raster passes.
+- **offset**: Progressive concentric loops offsetting inwards from the perimeter.
+- **spiral**: Continuously spiralized offset paths across safe regions.
+
 ### Rough
 
 <ImageCarousel base="/img/CAM/example/rough/" images="rough" />
@@ -70,16 +76,23 @@ The Rough op removes large volumes of material quickly using a stepped-down tool
 - Preparing a part for finish machining
 - Preserving tool life by reducing cutting load in later passes
 
+The rough clearing **Pattern** selector supports `offset`, `linear`, and `spiral` (which chains safe nested offset loops into continuous spiral passes).
+
 ### Contour
 
 <ImageCarousel base="/img/CAM/example/contour/" images="contour" />
 
 The Contour op generates detailed toolpaths for complex organic surface geometries.  
-It can trace along the X or Y axis and has configurable precision. It is useful for:
+It can trace along the X or Y axis, or in **Radial** mode, and has configurable precision. It is useful for:
 
 - Carving 3D shapes with organic or curved profiles
 - Finishing complex wall geometries
 - Cleaning up a part after [roughing](#rough)
+
+#### Axis Modes
+
+- **X / Y**: Parallel linear scanlines along the selected axis.
+- **Radial**: Concentric offset loops (`concentric`) or continuously chained outward spiral paths (`spiral`) following the part perimeter.
 
 ### Register
 

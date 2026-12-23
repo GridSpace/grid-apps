@@ -10,10 +10,11 @@ class OpPocket extends CamOp {
 
     async slice(progress) {
         let { op, state } = this;
-        let { contour, direction, down, expand, follow, outline, ov_botz, ov_topz } = op;
-        let { plunge, rate, refine, smooth, spindle, surfaces, tolerance, tool } = op;
+        let { clearing, contour, direction, down, expand, follow, outline, ov_botz, ov_topz } = op;
+        let { plunge, rate, refine, smooth, spindle, sr_type, surfaces, tolerance, tool } = op;
         let pocket = {
             areas: {},
+            clearing: clearing ?? 'offset',
             direction,
             down,
             expand,
@@ -29,7 +30,7 @@ class OpPocket extends CamOp {
             rename: op.rename ?? "pocket",
             smooth,
             spindle,
-            sr_type: 'offset',
+            sr_type: sr_type ?? 'offset',
             surfaces,
             tolerance,
             tool,

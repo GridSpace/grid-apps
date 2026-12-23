@@ -7,6 +7,7 @@ import { newSlice } from '../../../core/slice.js';
 import { Slicer as topo_slicer } from './slicer-topo.js';
 import { polygons as POLY } from '../../../../geo/polygons.js';
 import { Tool } from '../core/tool.js';
+import { generateRadialCPU, generateRadialGPU } from './contour-radial.js';
 
 const RAD2DEG = 180 / Math.PI;
 const DEG2RAD = Math.PI / 180;
@@ -27,6 +28,7 @@ export class Topo {
             axis = contour.axis.toLowerCase(),
             contourX = axis === "x",
             contourY = axis === "y",
+            contourR = axis === "radial",
             bounds = widget.getBoundingBox().clone(),
             tolerance = contour.tolerance,
             flatness = contour.flatness || (tolerance / 100),
@@ -76,7 +78,7 @@ export class Topo {
             tabsOn = tabs,
             tabHeight = Math.max(process.camTabsHeight + zBottom, tabsMax),
             clipTab = tabsOn ? [] : null,
-            clipTo = inside ? shadow.base : POLY.expand(shadow.base, toolDiameter / 2 + resolution * 3),
+            clipTo = inside ? shadow.base : POLY.expand(shadow.base, toolDiameter / 2 + (contourR ? toolStep : 0) + resolution * 3),
             partOff = inside ? 0 : toolDiameter / 2 + resolution,
             gridDelta = Math.floor(partOff / resolution),
             debug_clips = true;
@@ -84,7 +86,9 @@ export class Topo {
         if (contour.clipto) {
             let { stock } = settings;
             let { center, x, y } = stock;
-            clipTo.push(newPolygon().centerRectangle(center, x, y));
+            let stockPoly = newPolygon().centerRectangle(center, x, y);
+            // Intersect clipTo with stock bounds instead of appending (which acted as a union)
+            clipTo = POLY.trimTo(clipTo, [ stockPoly ]) ?? [];
         }
 
         if (tolerance === 0 && !topoCache) {
@@ -148,7 +152,7 @@ export class Topo {
 
             let trace = contour.trace;
             let gpu = await self.get_raster_gpu({
-                mode: trace ? "tracing" : "planar",
+                mode: contourR ? "tracing" : (trace ? "tracing" : "planar"),
                 resolution
             });
             let xStep = density;
@@ -164,6 +168,45 @@ export class Topo {
                 boundsOverride: wbounds
             });
             let { gridWidth, positions } = terrain;
+            if (contourR) {
+                const radialInClip = (clips, checkZ, point) => {
+                    let ok = 0;
+                    let tabZ = -Infinity;
+                    for (let clipPoly of clips) {
+                        let zok = checkZ !== undefined ? checkZ <= clipPoly.z : true;
+                        if (zok && point.isInPolygon(clipPoly)) {
+                            ok++;
+                            tabZ = Math.max(tabZ, clipPoly.z);
+                        }
+                    }
+                    if (ok > 0) radialInClip.tabZ = tabZ;
+                    return ok > 0;
+                };
+                let { slices, coastline } = await generateRadialGPU({
+                    gpu,
+                    wbounds,
+                    terrain,
+                    resolution,
+                    density,
+                    clipTo,
+                    clipTab,
+                    tabHeight,
+                    zBottom,
+                    clampBottom: contour.bottom,
+                    zFloor: zBottom === 0 ? zBottom - 1 : zBottom,
+                    toolStep,
+                    shape: contour.shape,
+                    leave,
+                    curvesOnly,
+                    maxangle,
+                    inClip: radialInClip,
+                    onupdate
+                });
+                this.coastline = coastline;
+                gpu.terminate();
+                ondone(slices);
+                return this;
+            }
             // generate all scanline points passing tool over terrain
             let output = await gpu.generateToolpaths({
                 xStep,
@@ -415,6 +458,32 @@ export class Topo {
             });
             return coast;
         }).filter(poly => poly.length > 2);
+
+        if (contourR) {
+            const radialInClip = (clips, checkZ, point) => {
+                let hit = trace.inClip(clips, checkZ, point);
+                if (hit) radialInClip.tabZ = trace.tabZ;
+                return hit;
+            };
+            let radialSlices = generateRadialCPU({
+                probe,
+                clipTo,
+                clipTab,
+                tabHeight,
+                resolution,
+                density,
+                toolStep,
+                shape: contour.shape,
+                leave,
+                curvesOnly,
+                maxangle,
+                inClip: radialInClip,
+                onupdate: (idx, total, msg) => onupdate(total / 2 + idx / 2, total, msg)
+            });
+            newslices.appendAll(radialSlices);
+            ondone(newslices);
+            return this;
+        }
 
         await this.contour({
             box: topo.box,
