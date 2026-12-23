@@ -68,18 +68,43 @@ export async function cam_slice(settings, widget, onupdate, ondone) {
         ({ camZTop, camZBottom } = proc);
         bounds = widget.getBoundingBox();
         let pos = widget.track.pos;
-        stock = camStockOffset ? {
+        // Prefer the workspace stock calculated across all widgets on the main thread when
+        // offset stock is enabled so a shorter/smaller widget still sees the full stock
+        // height and footprint (including taller disabled or sibling widgets).
+        let workspaceStock = settings.stock;
+        let useWorkspaceStock = Boolean(
+            camStockOffset &&
+            workspaceStock &&
+            workspaceStock.x > 0 &&
+            workspaceStock.y > 0 &&
+            workspaceStock.z > 0
+        );
+        // Convert workspace stock center into widget-local XY coordinates so ops using
+        // state.stock.center align properly once prepare.js applies widget.track.pos.
+        let localStockCenter = workspaceStock?.center
+            ? newPoint(workspaceStock.center.x - pos.x, workspaceStock.center.y - pos.y, pos.z)
+            : newPoint(0, 0, pos.z);
+        // Always construct a fresh stock object instead of mutating settings.stock, since
+        // var_compute() runs before every op and other modules read settings.stock directly.
+        stock = useWorkspaceStock ? {
+            x: workspaceStock.x,
+            y: workspaceStock.y,
+            z: workspaceStock.z,
+            center: localStockCenter
+        } : camStockOffset ? {
             x: bounds.dim.x + camStockX,
             y: bounds.dim.y + camStockY,
             z: bounds.dim.z + camStockZ,
-            center: newPoint(pos.x, pos.y, pos.z)
+            center: localStockCenter
         } : {
             x: camStockX,
             y: camStockY,
             z: camStockZ,
-            center: newPoint(pos.x, pos.y, pos.z)
+            center: localStockCenter
         };
-        if (!camStockOffset && axisIndex && isIndexed) {
+        // Rotate Y/Z stock dimensions when indexed at a non-zero angle for both explicit
+        // stock and workspace stock (which is computed at 0 degrees on the main thread).
+        if ((useWorkspaceStock || !camStockOffset) && axisIndex && isIndexed) {
             if (axisIndex === 0 || axisIndex === 180) {
                 // do nothing
             } else if (axisIndex === 90 || axisIndex === 270) {
@@ -87,7 +112,7 @@ export async function cam_slice(settings, widget, onupdate, ondone) {
                 let tmp = stock.y;
                 stock.y = stock.z;
                 stock.z = tmp;
-                stock.center = newPoint(pos.x, pos.z, pos.y);
+                stock.center = newPoint(localStockCenter.x, localStockCenter.z, localStockCenter.y);
             } else {
                 // compute YZ hypotenuse
                 let p = new THREE.Vector2(stock.y, stock.z);

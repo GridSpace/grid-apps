@@ -83,8 +83,8 @@ export async function cam_prepare(widgets, settings, update) {
 // process `prepare` paths for a single widget
 export async function prepare_one(widget, settings, print, firstPoint, update) {
 
-    let { device, process, stock: set_stock } = settings,
-        { center } = set_stock,
+    let { device, process, stock: set_stock = {} } = settings,
+        center = set_stock.center || { x: 0, y: 0, z: 0 },
         { alignTop } = settings.controller,
         { camArcEnabled, camArcResolution, camArcTolerance } = process,
         { camDepthFirst, camEaseAngle, camEaseDown } = process,
@@ -93,10 +93,23 @@ export async function prepare_one(widget, settings, print, firstPoint, update) {
         { camForceZMax, camFullEngage, camInnerFirst, camOriginCenter } = process,
         { camOriginOffX, camOriginOffY, camOriginOffZ, camZClearance } = process,
         bounds = widget.getBoundingBox(),
-        stock = camStockOffset ? {
+        // Match slice.js by using workspace stock (settings.stock) when offset stock is
+        // enabled so stockZ, stockZClear/zSafe, plunge/in-stock detection, and corner
+        // originx/originy reflect the full platform stock instead of a single widget's bounds.
+        useWorkspaceStock = Boolean(
+            camStockOffset &&
+            set_stock.x > 0 &&
+            set_stock.y > 0 &&
+            set_stock.z > 0
+        ),
+        stock = useWorkspaceStock ? {
+            x: set_stock.x,
+            y: set_stock.y,
+            z: set_stock.z
+        } : camStockOffset ? {
             x: bounds.dim.x + camStockX,
             y: bounds.dim.y + camStockY,
-            z: bounds.dim.z + camStockZ,
+            z: bounds.dim.z + camStockZ
         } : {
             x: camStockX,
             y: camStockY,
