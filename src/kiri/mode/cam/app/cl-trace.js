@@ -224,7 +224,8 @@ export function traceHover(data) {
 }
 
 /**
- * Helper to find all connected trace objects at the same Z height as object
+ * Helper to find all connected trace objects at the same Z height as object.
+ * Non-planar (3D/sloped) edges return only [ object ].
  * @param {THREE.Mesh} object - target trace object
  * @returns {THREE.Mesh[]} array of connected trace objects at the same Z height
  */
@@ -232,12 +233,15 @@ function getConnectedTraces(object) {
     if (!object || !object.trace) return [ object ];
     let { widget, poly } = object.trace;
     let avgZ = poly.avgZ();
+    // Non-planar (3D/sloped) edges do not lie on a single Z plane; return only the
+    // target object rather than matching unrelated flat edges sitting at its midpoint avgZ.
+    if (!poly.onZ(avgZ)) return [ object ];
     let candidates = widget.adds.filter(add => add.trace && add.trace.poly.onZ(avgZ));
 
     // Build point-to-edges map for fast O(1) neighbor lookups
     let pointToEdges = new Map();
     function getPtKey(pt) {
-        return `${Math.round(pt.x * 100)},${Math.round(pt.y * 100)}`;
+        return `${Math.round(pt.x * 100)},${Math.round(pt.y * 100)},${Math.round(pt.z * 100)}`;
     }
     for (let add of candidates) {
         for (let pt of add.trace.poly.points) {
@@ -275,7 +279,8 @@ function getConnectedTraces(object) {
 }
 
 /**
- * Helper to find all trace objects at the same Z height as object
+ * Helper to find all trace objects at the same Z height as object.
+ * Non-planar (3D/sloped) edges return only [ object ].
  * @param {THREE.Mesh} object - target trace object
  * @returns {THREE.Mesh[]} array of trace objects at the same Z height
  */
@@ -283,7 +288,12 @@ function getSameZTraces(object) {
     if (!object || !object.trace) return [ object ];
     let { widget, poly } = object.trace;
     let avgZ = poly.avgZ();
-    return widget.adds.filter(add => add.trace && add.trace.poly.onZ(avgZ));
+    // Non-planar (3D/sloped) edges do not lie on a single Z plane; return the target
+    // object itself rather than an empty list or unrelated flat edges at its midpoint avgZ.
+    if (!poly.onZ(avgZ)) return [ object ];
+    let matches = widget.adds.filter(add => add.trace && add.trace.poly.onZ(avgZ));
+    if (!matches.includes(object)) matches.push(object);
+    return matches;
 }
 
 export function traceHoverUp(int, ev) {
