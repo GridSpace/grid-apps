@@ -310,35 +310,81 @@ function merge({ deleteMerged = true }) {
 }
 
 /**
- * Isolates the bodies within the selected widgets. If no widgets are selected,
- * it processes all available widgets. For each widget, it checks if a tool is
- * associated; if not, it creates a new MeshTool and indexes the vertices.
- * The function identifies isolated bodies within each widget. If a widget has
- * a single body, it remains selected. Otherwise, it creates new widgets for
- * each isolated body and selects them while deleting the original widget.
+ * Isolates disconnected bodies within the selected widgets (or all widgets
+ * when nothing is selected) into standalone widgets.
+ *
+ * Each isolated body is re-centered in its own local frame, positioned using
+ * its original center offset relative to the parent widget, and added with
+ * layout deferred so existing positions are preserved when auto-layout is off.
+ * Parent widgets that split into multiple bodies are batch-deleted afterward,
+ * allowing auto-layout (when enabled) to run once on the final widget set.
  */
-function isolateBodies(){
-    let sel = widgets();
-    console.log('isolate', sel);
-    if (sel.length === 0) {
-        sel = api.widgets.all();
+function isolateBodies() {
+    let targetWidgets = widgets();
+    if (targetWidgets.length === 0) {
+        targetWidgets = api.widgets.all();
     }
-    for(let widget of sel){
-        if (!widget.tool) {
-            let tool = widget.tool = new MeshTool();
-            tool.index(widget.getGeoVertices({ unroll: true, translate:true }));
+    const widgetsToDelete = [];
+    for (let parentWidget of targetWidgets) {
+        // Rebuild the cached MeshTool whenever geometry or indexed-axis angle changes
+        // so isolateBodies() always operates on up-to-date vertices.
+        const currentIndexRad = parentWidget.track?.indexRad ?? 0;
+        if (!parentWidget.tool ||
+            parentWidget.toolGeomVersion !== parentWidget.geomVersion ||
+            parentWidget.toolIndexRad !== currentIndexRad) {
+            const meshTool = parentWidget.tool = new MeshTool();
+            meshTool.index(parentWidget.getGeoVertices({ unroll: true, translate: true }));
+            parentWidget.toolGeomVersion = parentWidget.geomVersion;
+            parentWidget.toolIndexRad = currentIndexRad;
         }
-        let bodies = widget.tool.isolateBodies()
-        if(bodies.length ==1){
-            api.platform.select(widget);
-        }else{
-            // console.log(bodies,Array.from(bodies.entries()))
-            for(let [i,verts] of bodies.entries()){
-                let w = api.platform.load_verts([], verts, `isolate ${i} of ${ widget.anno.file}`);
-                api.platform.select(w)
+        const bodies = parentWidget.tool.isolateBodies();
+        if (bodies.length <= 1) {
+            // Avoid calling platform.select(..., true) on an already-selected widget,
+            // which toggles its selection off.
+            if (!selection.contains(parentWidget)) {
+                api.platform.select(parentWidget, true);
             }
-            api.platform.delete(widget);
+            continue;
         }
+        const parentPosition = parentWidget.track?.pos || { x: 0, y: 0, z: 0 };
+        const parentFile = parentWidget.meta?.file || parentWidget.anno?.file || 'unnamed';
+        const isParentIndexed = Boolean(parentWidget.track?.indexed);
+        const parentExtruder = parentWidget.anno?.extruder;
+        for (let [bodyIndex, bodyVertices] of bodies.entries()) {
+            const isolatedWidget = api.widgets.new();
+            // Copy indexed state before loading/centering so Z-centering matches the parent
+            // and CAM's widget.add setIndexed listener becomes a no-op.
+            isolatedWidget.track.indexed = isParentIndexed;
+            // Pass false to disable the meter-to-mm 1000x autoscale heuristic for tiny bodies.
+            isolatedWidget.loadVertices(bodyVertices.toFloat32(), false);
+            isolatedWidget.meta.file = `isolate ${bodyIndex} of ${parentFile}`;
+            if (parentExtruder !== undefined) {
+                isolatedWidget.anno.extruder = parentExtruder;
+            }
+            // Center the body locally to compute its (dx, dy) offset within the parent and
+            // populate track.box; mark the group centered so loadDone() never re-centers it.
+            isolatedWidget.center(false);
+            isolatedWidget.group.centered = true;
+            const { dx, dy } = isolatedWidget.track.center;
+            // Move before platform.add() so material visibility is guaranteed true (moving a
+            // hidden widget is a no-op) and initial selection/bounds see final coordinates.
+            // Keep parentPosition.z unchanged because standalone widgets rest at local min.z = 0
+            // (or Z-centered when indexed) rather than storing vertical offsets in track.pos.z.
+            isolatedWidget.move(
+                (parentPosition.x || 0) + dx,
+                (parentPosition.y || 0) + dy,
+                parentPosition.z || 0,
+                true
+            );
+            // Keep all isolated bodies selected together and skip per-widget layout/spiral
+            // placement; batch deletion below runs layout once when autoLayout is enabled.
+            api.platform.add(isolatedWidget, true, true);
+        }
+        widgetsToDelete.push(parentWidget);
+    }
+    if (widgetsToDelete.length > 0) {
+        api.platform.delete(widgetsToDelete);
+        update_info();
     }
 }
 
