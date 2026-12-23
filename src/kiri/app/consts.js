@@ -105,7 +105,12 @@ const LISTS = {
     ],
     xyaxis: [
         { name: "X" },
-        { name: "Y" }
+        { name: "Y" },
+        { name: "Radial" }
+    ],
+    crshape: [
+        { name: "concentric" },
+        { name: "spiral" }
     ],
     regaxis: [
         { name: "X" },
@@ -126,7 +131,8 @@ const LISTS = {
     ],
     roughclear: [
         { name: "offset" },
-        { name: "linear" }
+        { name: "linear" },
+        { name: "spiral" }
     ],
     opmode: [
         { name: "clear" },
@@ -136,6 +142,7 @@ const LISTS = {
     surftyp: [
         { name: "linear" },
         { name: "offset" },
+        { name: "spiral" }
     ],
     direction: [
         { name: "climb" },

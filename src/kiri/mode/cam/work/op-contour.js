@@ -43,7 +43,7 @@ function createFilter(op, origin, axis) {
                                     );
                                 }
                             }
-                        } else {
+                        } else if (axis === 'y') {
                             let sx = slice.z - origin.x;
                             if (sx >= x[0] && sx <= x[1]) {
                                 ok = true;
@@ -53,6 +53,15 @@ function createFilter(op, origin, axis) {
                                         p.z - origin.z >= z[0] && p.z - origin.z <= z[1]
                                     );
                                 }
+                            }
+                        } else if (axis === 'radial') {
+                            ok = true;
+                            for (let p of slice.camLines) {
+                                p.points = p.points.filter(p =>
+                                    p.x - origin.x >= x[0] && p.x - origin.x <= x[1] &&
+                                    p.y - origin.y >= y[0] && p.y - origin.y <= y[1] &&
+                                    p.z - origin.z >= z[0] && p.z - origin.z <= z[1]
+                                );
                             }
                         }
                         if (ok) {
@@ -137,33 +146,94 @@ class OpContour extends CamOp {
         let bounds = widget.getBoundingBox();
         let depthData = [];
 
+        let isRadial = op.axis.toLowerCase() === 'radial';
+        let normalizedShape = (op.shape || 'concentric').toLowerCase();
+        let isSpiral = isRadial && normalizedShape === 'spiral';
+
         setTool(op.tool, op.rate, process.camFastFeedZ);
-        setContouring(true, toolStep * 1.5, topo.coastline);
+        // Radial contouring benefits from allowing contouring step-moves up to tool diameter locally
+        setContouring(true, isRadial ? Math.max(toolStep * 1.5, this.toolDiam) : toolStep * 1.5, topo.coastline);
         setTolerance(this.tolerance);
 
         let printPoint = newPoint(bounds.min.x, bounds.min.y, zmax);
 
-        for (let slice of sliceOut) {
-            // ignore debug slices
-            if (!slice.camLines) {
-                continue;
-            }
-            let polys = [], poly;
+        const sliceToPolys = (slice) => {
+            let polys = [];
             slice.camLines.forEach((poly) => {
                 poly = poly.clone(true).annotate({ slice: slice.index + 1 });
                 polys.push({ first: poly.first(), last: poly.last(), poly: poly });
             });
-            depthData.appendAll(polys);
-        }
+            return polys;
+        };
 
-        tip2tipEmit(depthData, printPoint, (el, point) => {
+        const emitSegment = (el, point) => {
             let poly = el.poly;
-            if (poly.last() === point) {
-                poly.reverse();
+            if (poly.isClosed()) {
+                // Close concentric loops explicitly as open polylines so prepare.js needs no changes
+                poly.setCounterClockwise();
+                let closest = poly.findClosestPointTo(printPoint);
+                let startIdx = closest?.index ?? 0;
+                let closedPts = [
+                    ...poly.points.slice(startIdx),
+                    ...poly.points.slice(0, startIdx),
+                    poly.points[startIdx].clone()
+                ];
+                let loopPoly = newPolygon(closedPts).setOpen();
+                printPoint = polyEmit(loopPoly) || printPoint;
+            } else {
+                if (poly.last() === point) {
+                    poly.reverse();
+                }
+                printPoint = polyEmit(poly) || printPoint;
             }
-            polyEmit(poly);
             newLayer();
-        });
+        };
+
+        if (isSpiral) {
+            // Stitch per-revolution spiral preview slices sharing `spiralId` back into continuous paths
+            let groups = new Map();
+            for (let slice of sliceOut) {
+                if (!slice.camLines) continue;
+                for (let poly of slice.camLines) {
+                    let id = poly.spiralId ?? 0;
+                    if (!groups.has(id)) groups.set(id, []);
+                    groups.get(id).push(poly);
+                }
+            }
+            let mergedPolys = [];
+            for (let [ id, polys ] of groups.entries()) {
+                let mergedPoints = [];
+                for (let poly of polys) {
+                    for (let pt of poly.points) {
+                        if (mergedPoints.length > 0 && mergedPoints[mergedPoints.length - 1].distTo2D(pt) < 0.0001) {
+                            continue;
+                        }
+                        mergedPoints.push(pt);
+                    }
+                }
+                if (mergedPoints.length > 1) {
+                    let mergedPoly = newPolygon(mergedPoints).setOpen();
+                    mergedPoly.spiralId = id;
+                    mergedPolys.push({ first: mergedPoly.first(), last: mergedPoly.last(), poly: mergedPoly });
+                }
+            }
+            tip2tipEmit(mergedPolys, printPoint, emitSegment);
+        } else if (isRadial) {
+            // Emit concentric radial rings slice-by-slice (inside-to-outside)
+            for (let slice of sliceOut) {
+                if (!slice.camLines) continue;
+                printPoint = tip2tipEmit(sliceToPolys(slice), printPoint, emitSegment);
+            }
+        } else {
+            for (let slice of sliceOut) {
+                // ignore debug slices
+                if (!slice.camLines) {
+                    continue;
+                }
+                depthData.appendAll(sliceToPolys(slice));
+            }
+            tip2tipEmit(depthData, printPoint, emitSegment);
+        }
     }
 }
 

@@ -559,7 +559,7 @@ self.lang['en-us'] = {
     cr_clrf_s:      "clear faces",
     cr_clrf_l:      ["add additional clearing passes","for detected z planar flat areas"],
     cr_cpat_s:      "pattern",
-    cr_cpat_l:      ["rough clearing pattern","offset uses progressive insets","linear uses fill lines"],
+    cr_cpat_l:      ["rough clearing pattern","offset uses progressive insets","linear uses fill lines","spiral chains insets continuously"],
 
     // CNC OUTLINE
     co_menu:        "outline",
@@ -602,6 +602,8 @@ self.lang['en-us'] = {
     cf_liny_l:      "linear x-axis finishing",
     cf_clip_s:      "clip to stock",
     cf_clip_l:      ["contour op only","clip cutting paths","to defined stock"],
+    cf_shpe_s:      "shape",
+    cf_shpe_l:      "contour shape mode",
 
     // CNC TRACE
     cu_menu:        "trace",
