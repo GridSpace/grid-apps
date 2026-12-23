@@ -12,6 +12,7 @@ import { polygons as POLY } from '../../../../geo/polygons.js';
 import { util as base_util } from '../../../../geo/base.js';
 import { tip2tipJoin } from '../../../../geo/paths.js';
 import { CAM } from './init-work.js';
+import { prunePolysInHoles } from './contour-holes.js';
 
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
@@ -508,12 +509,20 @@ class OpArea extends CamOp {
                 for (let path of output.paths) {
                     path = newPolygon().fromArray([1, ...path]);
                     if (op.refine) path.refine(op.refine);
-                    surface.push(path);
-                    let slice = newLayer();
-                    slice.camLines = [ path ];
-                    slice.output()
-                        .setLayer(rename ?? "linear", { line: color }, false)
-                        .addPolys([ path ]);
+                    // When 'omit through' is active on surfacing, drop points inside through-holes
+                    // and split paths whenever bridging would cross or graze solid material.
+                    let pathsToEmit = (op.omitthru && thruHoles?.length)
+                        ? prunePolysInHoles([ path ], thruHoles, toolDiam / 2)
+                        : [ path ];
+                    for (let emitted of pathsToEmit) {
+                        if (emitted.points.length < 2) continue;
+                        surface.push(emitted);
+                        let slice = newLayer();
+                        slice.camLines = [ emitted ];
+                        slice.output()
+                            .setLayer(rename ?? "linear", { line: color }, false)
+                            .addPolys([ emitted ]);
+                    }
                 }
 
                 // output this surface
