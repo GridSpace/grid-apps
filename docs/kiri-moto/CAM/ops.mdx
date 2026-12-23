@@ -81,6 +81,12 @@ It can trace along the X or Y axis and has configurable precision. It is useful 
 - Finishing complex wall geometries
 - Cleaning up a part after [roughing](#rough)
 
+#### Key Options
+
+- **Curves Only**: Restricts finishing cleanup to sloped/curved regions, skipping flat horizontal areas.
+- **Curve Join Dist**: Multiplier of tool diameter (default `0.5`) setting the maximum flat span between curved regions to keep bridged continuously without retracting.
+- **Omit Through**: Skips milling through-holes in contour, pocket, and area surface passes, moving over them at surface height as if they weren't there instead of plunging into them.
+
 ### Register
 
 <ImageCarousel base="/img/CAM/example/register/" images="register" />

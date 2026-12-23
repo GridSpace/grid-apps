@@ -413,8 +413,10 @@ export function createPopOps() {
         bridging: 'camContourBridge',
         bottom: 'camContourBottom',
         curves: 'camContourCurves',
+        curvesDist: 'camContourCurveDist',
         inside: 'camContourIn',
         clipto: 'camStockClipTo',
+        omitthru: 'camContourOmitThru',
         filter: 'camContourFilter',
         axis: 'X'
     }).inputs = {
@@ -434,9 +436,11 @@ export function createPopOps() {
         // bridging:  UC.newInput(LANG.ou_brdg_s, {title:LANG.ou_brdg_l, convert:toFloat, bound:UC.bound(0,1000.0), units:true, round:4, show:(op) => op.inputs.curves.checked}),
         sep: UC.newBlank({ class: "pop-sep" }),
         curves: UC.newBoolean(LANG.cf_curv_s, undefined, { title: LANG.cf_curv_l }),
+        curvesDist: UC.newInput(LANG.cf_cdst_s, { title: LANG.cf_cdst_l, convert: toFloat, bound: UC.bound(0, 100), show: (op) => op.inputs.curves.checked }),
         inside: UC.newBoolean(LANG.cf_olin_s, undefined, { title: LANG.cf_olin_l }),
         bottom: UC.newBoolean(LANG.cf_botm_s, undefined, { title: LANG.cf_botm_l, show: (op, conf) => conf ? conf.process.camZBottom : 0 }),
         clipto: UC.newBoolean(LANG.cf_clip_s, undefined, { title:LANG.cf_clip_l, show: () => !isWebGPU() }),
+        omitthru: UC.newBoolean(LANG.co_omit_s, undefined, { title: LANG.co_omit_l }),
         filter: UC.newRow([UC.newButton(LANG.filter, contourFilter)], { class: "ext-buttons f-row" })
     };
 
@@ -545,6 +549,7 @@ export function createPopOps() {
         follow: 'camPocketFollow',
         contour: 'camPocketContour',
         outline: 'camPocketOutline',
+        omitthru: 'camPocketOmitThru',
         ov_topz: 0,
         ov_botz: 0,
         ov_conv: '~camConventional',
@@ -564,6 +569,7 @@ export function createPopOps() {
         sep: UC.newBlank({ class: "pop-sep" }),
         contour: UC.newBoolean(LANG.cp_cont_s, undefined, { title: LANG.cp_cont_s }),
         outline: UC.newBoolean(LANG.cp_outl_s, undefined, { title: LANG.cp_outl_l }),
+        omitthru: UC.newBoolean(LANG.co_omit_s, undefined, { title: LANG.co_omit_l, show: () => env.poppedRec.outline || env.poppedRec.contour }),
         exp: UC.newExpand("feeds & speeds", { }),
         spindle: UC.newInput(LANG.cc_spnd_s, { title: LANG.cc_spnd_l, convert: toInt, show: hasSpindle }),
         rate: UC.newInput(LANG.cc_feed_s, { title: LANG.cc_feed_l, convert: toInt, units }),
@@ -781,6 +787,7 @@ export function createPopOps() {
         follow: 'camAreaFollow',
         refine: 'camAreaRefine',
         outline: 'camAreaOutline',
+        omitthru: 'camAreaOmitThru',
         shadow: 'camAreaShadow',
         tolerance: 'camTolerance',
         dogbones: 'camAreaDogbones',
@@ -801,6 +808,7 @@ export function createPopOps() {
         ], { class: "ext-buttons f-row", show: () => !isShadow() }),
         shadow: UC.newBoolean(LANG.cp_shad_s, undefined, { title: LANG.cp_shad_l }),
         outline: UC.newBoolean(LANG.cp_outl_s, undefined, { title: LANG.cp_outl_l }),
+        omitthru: UC.newBoolean(LANG.co_omit_s, undefined, { title: LANG.co_omit_l, show: () => env.poppedRec.outline || isSurface() }),
         exp_end: UC.endExpand(),
         sep: UC.newBlank({ class: "pop-sep" }),
         exp: UC.newExpand("area modifiers", { }),

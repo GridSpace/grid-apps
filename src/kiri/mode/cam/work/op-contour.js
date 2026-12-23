@@ -7,6 +7,7 @@ import { newPoint } from '../../../../geo/point.js';
 import { newPolygon } from '../../../../geo/polygon.js';
 import { newSlice } from '../../../core/slice.js';
 import { tip2tipEmit } from '../../../../geo/paths.js';
+import { cleanupContourSlices } from './contour-holes.js';
 
 function createFilter(op, origin, axis) {
     // console.log({ origin, axis });
@@ -101,6 +102,11 @@ class OpContour extends CamOp {
                 progress(index / total, msg);
             },
             ondone: (slices) => {
+                // When 'omit through' is active, prune points inside through-holes and split
+                // toolpaths wherever bridging across a hole would graze solid material.
+                if (op.omitthru && state.shadow?.holes?.length) {
+                    slices = cleanupContourSlices(slices, state.shadow.holes, toolDiam);
+                }
                 slices = filter(slices);
                 this.sliceOut = slices;
                 addSlices(slices);

@@ -7,6 +7,7 @@ import { newSlice } from '../../../core/slice.js';
 import { Slicer as topo_slicer } from './slicer-topo.js';
 import { polygons as POLY } from '../../../../geo/polygons.js';
 import { Tool } from '../core/tool.js';
+import { capThroughHolesInGrid, filterCurvesWithJoinDist, omitMatchingHoles } from './contour-holes.js';
 
 const RAD2DEG = 180 / Math.PI;
 const DEG2RAD = Math.PI / 180;
@@ -48,13 +49,16 @@ export class Topo {
             leave = contour.leave || 0,
             maxangle = contour.angle,
             curvesOnly = contour.curves,
+            curvesDist = (contour.curvesDist ?? 0.5) * toolDiameter,
             bridge = contour.bridging || 0,
             stepsX = Math.ceil(boundsX / resolution),
             stepsY = Math.ceil(boundsY / resolution),
+            omitThru = Boolean(contour.omitthru),
             widtopo = widget.topo,
             topoCache = widtopo
                 && widtopo.tolerance === tolerance
                 && widtopo.diameter === toolDiameter
+                && widtopo.omitthru === omitThru
                 ? widtopo : undefined,
             topo = widget.topo = topoCache || {
                 axis,
@@ -65,6 +69,7 @@ export class Topo {
                 diameter: toolDiameter,
                 resolution,
                 tolerance,
+                omitthru: omitThru,
                 profile: toolOffset,
                 widget,
                 raster: true,
@@ -76,7 +81,8 @@ export class Topo {
             tabsOn = tabs,
             tabHeight = Math.max(process.camTabsHeight + zBottom, tabsMax),
             clipTab = tabsOn ? [] : null,
-            clipTo = inside ? shadow.base : POLY.expand(shadow.base, toolDiameter / 2 + resolution * 3),
+            shadowBase = (omitThru && shadow.holes?.length) ? omitMatchingHoles(shadow.base, shadow.holes) : shadow.base,
+            clipTo = inside ? shadowBase : POLY.expand(shadowBase, toolDiameter / 2 + resolution * 3),
             partOff = inside ? 0 : toolDiameter / 2 + resolution,
             gridDelta = Math.floor(partOff / resolution),
             debug_clips = true;
@@ -286,63 +292,49 @@ export class Topo {
                         }
                     }
                 }
-                // drop interior points along a continuous slope
-                for (let poly of lines) {
-                    let { points } = poly;
-                    if (points.length < 2) continue;
-                    let merged = [ points[0] ];
-                    let lastP = points[0];
-                    let latent = null;
-                    let lastSlope = undefined;
-                    for (let i=1; i<points.length; i++) {
-                        let newP = points[i];
-                        const dl = (newP.x - lastP.x) || (newP.y - lastP.y);
-                        const dz = newP.z - lastP.z;
-                        const slope = Math.atan2(dz, dl);
-                        if (curvesOnly && Math.abs(dz) < flatness) {
-                            // end current segment with latent if present
-                            if (latent) {
-                                merged.push(latent);
-                                latent = null;
-                            }
-                            // add empty points as path separators
-                            merged.push(undefined);
-                            lastSlope = undefined;
-                        } else if (lastSlope !== undefined && Math.abs(lastSlope - slope) < flatness) {
-                            latent = newP;
-                        } else {
-                            if (latent) {
-                                merged.push(latent);
-                                latent = null;
-                            }
-                            merged.push(newP);
-                            lastSlope = slope;
-                        }
-                        lastP = newP;
-                    }
-                    // add final latent point if present
-                    if (latent && merged.peek() !== latent) {
-                        merged.push(latent);
-                    }
-                    poly.points = merged;
-                }
-                // drop flat regions when enabled
+                // drop interior points along a continuous slope, or filter/bridge curvesOnly spans via curvesDist
                 if (curvesOnly) {
-                    let nulines = [];
+                    let filteredLines = [];
+                    for (let poly of lines) {
+                        filteredLines.push(...filterCurvesWithJoinDist(poly.points, {
+                            flatness,
+                            curvesDist,
+                            maxangle,
+                            minPerimeter: toolStep
+                        }));
+                    }
+                    lines = filteredLines;
+                } else {
                     for (let poly of lines) {
                         let { points } = poly;
-                        let newp = [];
-                        for (let p of points) {
-                            if (p) {
-                                newp.push(p);
-                            } else if (newp.length) {
-                                nulines.push(newPolygon(newp).setOpen());
-                                newp = [];
+                        if (points.length < 2) continue;
+                        let merged = [ points[0] ];
+                        let lastP = points[0];
+                        let latent = null;
+                        let lastSlope = undefined;
+                        for (let i=1; i<points.length; i++) {
+                            let newP = points[i];
+                            const dl = (newP.x - lastP.x) || (newP.y - lastP.y);
+                            const dz = newP.z - lastP.z;
+                            const slope = Math.atan2(dz, dl);
+                            if (lastSlope !== undefined && Math.abs(lastSlope - slope) < flatness) {
+                                latent = newP;
+                            } else {
+                                if (latent) {
+                                    merged.push(latent);
+                                    latent = null;
+                                }
+                                merged.push(newP);
+                                lastSlope = slope;
                             }
+                            lastP = newP;
                         }
-                        nulines.push(newPolygon(newp).setOpen());
+                        // add final latent point if present
+                        if (latent && merged.peek() !== latent) {
+                            merged.push(latent);
+                        }
+                        poly.points = merged;
                     }
-                    lines = nulines.filter(p => p.perimeter() > toolStep);
                 }
                 slice.camLines = lines;
                 slices.push(slice);
@@ -374,6 +366,7 @@ export class Topo {
 
         const trace = this.trace = new Trace(probe, {
             curvesOnly,
+            curvesDist,
             maxangle,
             flatness,
             bridge,
@@ -399,6 +392,22 @@ export class Topo {
             await this.raster(widget, params, (i, l, p) => {
                 onupdate(i / 2, l, p);
             });
+            // Cap empty through-hole cells with solid rim height so CPU tool probes never dip into holes
+            if (omitThru && shadow.holes?.length) {
+                capThroughHolesInGrid({
+                    data,
+                    holes: shadow.holes,
+                    axis,
+                    minX,
+                    minY,
+                    boundsX,
+                    boundsY,
+                    stepsX,
+                    stepsY,
+                    resolution,
+                    zMin
+                });
+            }
             topo.raster = false;
         }
 
@@ -739,7 +748,7 @@ export class Trace {
 
     constructor(probe, params) {
 
-        const { curvesOnly, maxangle, flatness, bridge, contourX, leave } = params;
+        const { curvesOnly, curvesDist = 0, maxangle, flatness, bridge, contourX, leave } = params;
 
         this.params = params;
         this.probe = probe;
@@ -748,7 +757,10 @@ export class Trace {
             slice,
             latent,
             lastPP,
-            lastSlope;
+            lastSlope,
+            flatBuffer = [],
+            flatDist = 0,
+            splitDone = false;
 
         const newslice = this.newslice = () => {
             this.slice = slice = [];
@@ -759,6 +771,16 @@ export class Trace {
         }
 
         const end_poly = this.end_poly = function (point) {
+            if (flatBuffer.length > 0) {
+                if (!splitDone) {
+                    for (let bufferedPt of flatBuffer) {
+                        trace.push(bufferedPt);
+                    }
+                }
+                flatBuffer = [];
+                flatDist = 0;
+                splitDone = false;
+            }
             if (latent) {
                 trace.push(latent);
             }
@@ -796,25 +818,60 @@ export class Trace {
                 const dl = (x - lastP.x) || (y - lastP.y);
                 const dz = z - lastP.z;
                 const slope = Math.atan2(dz, dl);
+                // When curvesOnly is active, buffer short flat spans up to curvesDist before splitting
                 if (curvesOnly && Math.abs(dz) < flatness) {
-                    end_poly(newP);
-                } else if (lastSlope !== undefined && Math.abs(lastSlope - slope) < flatness) {
-                    latent = newP;
-                } else {
-                    if (latent) {
-                        trace.push(latent);
-                        latent = undefined;
-                    }
-                    if (curvesOnly) {
-                        const dv = contourX ? Math.abs(lastP.x - x) : Math.abs(lastP.y - y);
-                        const angle = Math.atan2(Math.abs(dz), dv) * RAD2DEG;
-                        if (angle > maxangle) {
-                            end_poly();
+                    if (curvesDist > 0) {
+                        if (!flatBuffer.length) {
+                            flatDist = lastP.distTo2D(newP);
+                            splitDone = false;
+                        } else {
+                            flatDist += flatBuffer[flatBuffer.length - 1].distTo2D(newP);
                         }
+                        flatBuffer.push(newP);
+                        if (flatDist > curvesDist) {
+                            if (!splitDone) {
+                                // Clear flatBuffer before ending so discarded flat points never leak into prior segment
+                                flatBuffer = [];
+                                end_poly();
+                                splitDone = true;
+                            }
+                            flatBuffer = [ newP ];
+                        }
+                        lastPP = newP;
+                        return;
                     }
-                    trace.push(newP);
+                    end_poly(newP);
+                } else {
+                    if (flatBuffer.length > 0) {
+                        if (splitDone) {
+                            trace.push(flatBuffer[flatBuffer.length - 1]);
+                        } else {
+                            for (let bufferedPt of flatBuffer) {
+                                trace.push(bufferedPt);
+                            }
+                        }
+                        flatBuffer = [];
+                        flatDist = 0;
+                        splitDone = false;
+                    }
+                    if (lastSlope !== undefined && Math.abs(lastSlope - slope) < flatness) {
+                        latent = newP;
+                    } else {
+                        if (latent) {
+                            trace.push(latent);
+                            latent = undefined;
+                        }
+                        if (curvesOnly) {
+                            const dv = contourX ? Math.abs(lastP.x - x) : Math.abs(lastP.y - y);
+                            const angle = Math.atan2(Math.abs(dz), dv) * RAD2DEG;
+                            if (angle > maxangle) {
+                                end_poly();
+                            }
+                        }
+                        trace.push(newP);
+                    }
+                    lastSlope = slope;
                 }
-                lastSlope = slope;
             } else {
                 trace.push(newP);
             }
