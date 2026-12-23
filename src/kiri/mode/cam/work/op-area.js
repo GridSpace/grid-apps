@@ -323,9 +323,16 @@ class OpArea extends CamOp {
                 let { tr_over, tr_offz, tr_type  } = op;
                 // determine target bottom Z level based on cut-thru option or minimum geometry Z
                 let zTarget = op.thru ? zBottom : Math.max(zBottom, area.minZ());
-                // generate Z level array; if continuous mode is enabled without step-down (down = 0), perform a single sweep from zTop to zTarget
+                // Non-planar 3D centerline traces (offset='none', !thru) preserve per-point Z via clampZ
+                // and must not be flattened into 2D Z-ramping passes.
+                let is3DTrace = tr_type === 'none' && !op.thru && !isPlanarPoly(area);
+                // Continuous helical Z-ramping applies only to closed, non-3D-centerline loops
+                // with positive Z descent from zTop down to zTarget.
+                let canContinuous = Boolean(op.continuous && !area.isOpen() && !is3DTrace && zTop > zTarget);
+                // generate Z level array; if continuous mode is active without step-down (down = 0),
+                // perform a single continuous sweep directly from zTop down to zTarget.
                 let zs = down ? base_util.lerp(zTop, zTarget, down) :
-                    (op.continuous && zTop !== zTarget ? [ zTop, zTarget ] : [ bounds.min.z ]);
+                    (canContinuous ? [ zTarget ] : [ bounds.min.z ]);
                 let zroc = 0;
                 let zinc = 1 / zs.length;
                 if (tr_offz) zs = zs.map(z => z - tr_offz);
@@ -338,7 +345,7 @@ class OpArea extends CamOp {
                     if (tr_type === 'none') {
                         // todo: move this out of the zs loop and only setZ when needed
                         area = area.clone(true);
-                        outs = [ zs.length > 1 || op.thru ? area.setZ(z) : clampZ(area, zTop, zBottom) ];
+                        outs = [ zs.length > 1 || op.thru || canContinuous ? area.setZ(z) : clampZ(area, zTop, zBottom) ];
                     } else {
                         // drape is legacy outline
                         let offit = op.drape ? shadow : [ area ];
@@ -369,7 +376,7 @@ class OpArea extends CamOp {
                     if (tabs.length) outs = cutTabs(tabs, outs);
                     POLY.setWinding(outs, direction === 'climb');
                     // transform closed loops into continuous 3D ramping paths when continuous mode is active
-                    if (op.continuous && zs.length > 1) {
+                    if (canContinuous) {
                         // start Z for current pass: zTop (adjusted for tr_offz) for pass 0, or previous pass Z
                         let zStart = i === 0 ? zTop - (tr_offz ?? 0) : zs[i - 1];
                         let zEnd = z;
@@ -926,6 +933,18 @@ function omitMatching(target, matches) {
         });
     }
     return target;
+}
+
+// Check whether a polygon (and any nested inner loops) lies on a single Z plane.
+// Avoids calling poly.maxZ() so this helper remains safe on branches predating #525.
+function isPlanarPoly(poly, z = poly.avgZ()) {
+    if (!poly.onZ(z)) return false;
+    if (poly.inner) {
+        for (let inner of poly.inner) {
+            if (!isPlanarPoly(inner, z)) return false;
+        }
+    }
+    return true;
 }
 
 function clampZ(poly, max, min) {
