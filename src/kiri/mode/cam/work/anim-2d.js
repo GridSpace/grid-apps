@@ -3,23 +3,42 @@
 // WORKER BACK END ANIMATION CODE for 2D
 
 import { Tool } from '../core/tool.js';
+import { CSG } from '../../../../geo/csg.js';
+import { ThreadPatchManager, buildToolManifold } from './anim-thread.js';
 
 const asPoints = false;
 const asLines = false;
 
-let stock, center, grid, gridX, gridY, rez;
+let stock, center, grid, gridInd, gridX, gridY, rez;
 let path, pathIndex, tool, tools, last, toolID = 1;
 let settings;
+let patchManager = null;
+let manifoldInstance = null;
+let activeToolPitch = 0;
+let queuedHelixKeys = new Set();
+
+function lookupTool(toolRef) {
+    const id = getToolID(toolRef);
+    return hasToolID(id) ? new Tool(settings, id) : null;
+}
 
 export function init(worker) {
     const { dispatch } = worker;
 
-    dispatch.animate_setup = function(data, send) {
+    dispatch.animate_setup = async function(data, send) {
         const { print } = worker.current;
         settings = data.fromPrint && print?.settings ? print.settings : data.settings;
 
         const { process } = settings;
         const density = parseInt(settings.controller.animesh) * 1000;
+
+        // Clean up any previous animation's WASM Manifold resources.
+        if (patchManager) {
+            patchManager.dispose();
+            patchManager = null;
+        }
+        activeToolPitch = 0;
+        queuedHelixKeys.clear();
 
         pathIndex = 0;
         path = print.output.flat().map(clonePathRecord);
@@ -43,6 +62,7 @@ export function init(worker) {
         }
 
         grid = pos;
+        gridInd = new Uint32Array(ind);
         gridX = stepsX;
         gridY = stepsY;
 
@@ -54,6 +74,25 @@ export function init(worker) {
         center = Object.assign({}, stock.center);
         center.z -= stock.z / 2;
 
+        // Only initialize Manifold WASM when a threading path or threadmill tool is present.
+        const needsThreadPatches = path.some(rec => {
+            if (!rec) return false;
+            if (rec.thread) return true;
+            const candidate = lookupTool(rec.tool);
+            return candidate?.isThreadMill();
+        });
+        if (needsThreadPatches) {
+            manifoldInstance = await CSG.ready;
+            patchManager = new ThreadPatchManager(manifoldInstance, {
+                gridX,
+                gridY,
+                rez,
+                stock,
+                center
+            });
+            patchManager.planPatches(path, lookupTool);
+        }
+
         send.data({ mesh_add: { id: 0, ind, offset, sab } }, [ ]); // sab not transferrable
         send.data({ mesh_move: { id: 0, pos: center } });
         send.done();
@@ -63,6 +102,10 @@ export function init(worker) {
         renderPause = data.pause || renderPause;
         renderSpeed = data.speed || 0;
         if (animating) {
+            // Allow Play / Pause clicks arriving mid-step to update remaining step budget.
+            if (data.steps !== undefined) {
+                renderSteps = data.steps;
+            }
             return send.done();
         }
         renderSteps = data.steps || 1;
@@ -75,6 +118,11 @@ export function init(worker) {
         if (animating) {
             animateClear = true;
         }
+        if (patchManager) {
+            patchManager.dispose();
+            patchManager = null;
+        }
+        queuedHelixKeys.clear();
         send.done();
     };
 }
@@ -84,6 +132,7 @@ function clonePathRecord(rec) {
         ...rec,
         point: clonePoint(rec.point),
         center: clonePoint(rec.center),
+        thread: rec.thread ? { ...rec.thread } : rec.thread,
         arcPoints: rec.arcPoints?.map(clonePoint)
     } : rec;
 }
@@ -156,8 +205,11 @@ let skipMove = null;
 let toolUpdate;
 let depth = 0;
 
-// send latest tool position and progress bar
+// send latest tool position, Manifold thread patch deltas, and progress bar
 function renderUpdate(send) {
+    if (patchManager) {
+        patchManager.flushUpdates(send);
+    }
     if (toolUpdate) {
         send.data(toolUpdate);
     }
@@ -210,21 +262,77 @@ function renderPath(send) {
             };
             send.data({ mesh_move: { toolID, pos }});
         }
-        updateTool(nextToolID, send);
+        updateTool(nextToolID, send, next.thread?.pitch || 0);
     }
 
     const id = toolID;
     const rezstep = rez;
     if (last) {
         const lp = last.point, np = next.point;
+        const threadMeta = next.thread;
         last = next;
         // dwell ops have no point
         if (!np || !lp) {
             return renderPath(send);
         }
+
+        // Threadmill helical segment handling via local Manifold patch manager.
+        if (patchManager && tool?.isThreadMill() && threadMeta?.isHelix) {
+            const pitch = threadMeta.pitch || activeToolPitch || tool.effectiveThreadPitch();
+            // Deduplicate so linearized samples (both emit=-1 arc samples and G1 fallback)
+            // queue each swept helical arc chunk once instead of redundantly per sub-point.
+            const helixKey = `${threadMeta.featureId}:${threadMeta.pathRadius.toFixed(4)}:${threadMeta.startAngle.toFixed(4)}:${threadMeta.endAngle.toFixed(4)}:${threadMeta.zStart.toFixed(4)}`;
+            if (!queuedHelixKeys.has(helixKey)) {
+                queuedHelixKeys.add(helixKey);
+                const hits = patchManager.findPatchesNear(threadMeta.cx, threadMeta.cy, threadMeta.pathRadius + tool.fluteDiameter() / 2);
+                for (const patch of hits) {
+                    patchManager.activatePatch(patch, grid, gridInd, send);
+                    patchManager.queueHelicalCut(patch, tool, threadMeta, pitch);
+                }
+            }
+            tool.pos = np;
+            toolUpdate = { mesh_move: { id, pos: np } };
+            const dx = np.x - lp.x, dy = np.y - lp.y, dz = np.z - lp.z;
+            renderDist += Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if ((renderSpeed && renderDist >= renderSpeed) || (depth > 600)) {
+                renderDist = depth = 0;
+                renderUpdate(send);
+                setTimeout(() => renderPath(send), renderPause);
+                return;
+            }
+            depth++;
+            renderPath(send);
+            return;
+        }
+
         const dx = np.x - lp.x, dy = np.y - lp.y, dz = np.z - lp.z;
         const dist = Math.sqrt(dx*dx  + dy*dy + dz*dz);
         renderDist += dist;
+
+        // Fast path for pure vertical threadmill plunges/retracts: stamp one lightweight
+        // cylinder instead of subdividing into 100+ overlapping toothed revolutions.
+        if (patchManager && tool?.isThreadMill() && !threadMeta?.isHelix && Math.hypot(dx, dy) < 1e-4) {
+            const zLow = Math.min(lp.z, np.z);
+            const zHigh = Math.max(lp.z, np.z);
+            if (zLow <= stock.z + 0.05) {
+                const hits = patchManager.findPatchesNear(np.x, np.y, tool.fluteDiameter() / 2);
+                for (const patch of hits) {
+                    patchManager.activatePatch(patch, grid, gridInd, send);
+                    patchManager.queueVerticalPlunge(patch, tool, np.x, np.y, zHigh, zLow);
+                }
+            }
+            tool.pos = np;
+            toolUpdate = { mesh_move: { id, pos: np } };
+            if ((renderSpeed && renderDist >= renderSpeed) || (depth > 600)) {
+                renderDist = depth = 0;
+                renderUpdate(send);
+                setTimeout(() => renderPath(send), renderPause);
+                return;
+            }
+            depth++;
+            renderPath(send);
+            return;
+        }
 
         // skip moves that are less than grid resolution
         if (renderDist < rezstep) {
@@ -243,7 +351,7 @@ function renderPath(send) {
             z += mz;
         }
         moves.push(next.point);
-        renderMoves(id, moves, send);
+        renderMoves(id, moves, send, 0, threadMeta);
     } else {
         last = next;
         if (tool) {
@@ -254,21 +362,36 @@ function renderPath(send) {
     }
 }
 
-function renderMoves(id, moves, send, seed = 0) {
+function renderMoves(id, moves, send, seed = 0, threadMeta = null) {
     for (let index = seed; index<moves.length; index++) {
         const pos = moves[index];
         if (!pos) {
             throw `no pos @ ${index} of ${moves.length}`;
         }
         tool.pos = pos;
-        deformMesh(pos, send);
+        if (patchManager && tool.isThreadMill()) {
+            // Skip air moves above the top of stock to avoid unnecessary Manifold unions.
+            if (pos.z <= stock.z + 0.05) {
+                const pitch = threadMeta?.pitch || activeToolPitch || tool.effectiveThreadPitch();
+                const hits = patchManager.findPatchesNear(pos.x, pos.y, tool.fluteDiameter() / 2);
+                for (const patch of hits) {
+                    patchManager.activatePatch(patch, grid, gridInd, send);
+                    patchManager.queueToolStamp(patch, tool, pos, pitch);
+                }
+            }
+        } else {
+            deformMesh(pos, send);
+            if (patchManager) {
+                patchManager.handlePostThreadCut(tool, pos);
+            }
+        }
         toolUpdate = { mesh_move: { id, pos }};
         // pause renderer at specified offsets
         if ((renderSpeed && renderDist >= renderSpeed) || (depth > 600)) {
             renderDist = depth = 0;
             renderUpdate(send);
             setTimeout(() => {
-                renderMoves(id, moves, send, index);
+                renderMoves(id, moves, send, index + 1, threadMeta);
             }, renderPause);
             return;
         }
@@ -279,6 +402,9 @@ function renderMoves(id, moves, send, seed = 0) {
 
 // update stock mesh to reflect tool tip geometry at given XYZ position
 function deformMesh(pos, send) {
+    if (!tool?.profile || !tool?.profileDim) {
+        return;
+    }
     const prof = tool.profile;
     const { size, pix } = tool.profileDim;
     const mid = Math.floor(pix / 2);
@@ -296,6 +422,9 @@ function deformMesh(pos, send) {
         if (gx < 0|| gy < 0 || gx > gridX-1 || gy > gridY-1) {
             continue;
         }
+        if (patchManager && patchManager.isCellInsideActivePatch(gx, gy)) {
+            continue;
+        }
 
         const gi = gx * gridY + gy;
         const iz = gi * 3 + 2;
@@ -308,11 +437,30 @@ function deformMesh(pos, send) {
     }
 }
 
-function updateTool(toolid, send) {
+function updateTool(toolid, send, pitchOverride = 0) {
     if (tool) {
         send.data({ mesh_del: toolID });
     }
     tool = new Tool(settings, toolid);
+    if (tool.isThreadMill() && manifoldInstance && patchManager) {
+        activeToolPitch = pitchOverride || tool.effectiveThreadPitch();
+        const solid = buildToolManifold(manifoldInstance, tool, activeToolPitch, 24);
+        const raw = solid.getMesh();
+        const pos = new Float32Array(raw.vertProperties);
+        const ind = new Uint32Array(raw.triVerts);
+        solid.delete();
+        send.data({
+            mesh_add: {
+                id: ++toolID,
+                ind,
+                pos,
+                ilen: ind.length,
+                plen: raw.numVert
+            }
+        });
+        return;
+    }
+    activeToolPitch = 0;
     tool.generateProfile(rez);
     const flen = tool.fluteLength() || 15;
     const slen = tool.shaftLength() || 15;

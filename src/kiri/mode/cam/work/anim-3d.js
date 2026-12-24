@@ -4,6 +4,7 @@
 
 import { CSG } from '../../../../geo/csg.js';
 import { Tool } from '../core/tool.js';
+import { buildToolManifold } from './anim-thread.js';
 
 let nextMeshID = 1,
     stock,
@@ -325,6 +326,18 @@ function toolUpdate(toolid, send) {
         const trad = Math.max(tool.tipDiameter() / 2, 0.001);
         mesh = cylinder(slen, srad, srad, 20, true).translate(0, 0, slen / 2)
             .add(cylinder(flen, trad, frad, 20, true).translate(0, 0, -flen / 2));
+    } else if (tool.isThreadMill()) {
+        // buildToolManifold produces a cutter with bottom tip at z = 0; align it to
+        // anim-3d's tool tip reference (-stockZ / 2) matching the endmill branch below.
+        const rawTool = buildToolManifold(Instance, tool, 0, 24);
+        mesh = rawTool.translate(0, 0, -stockZ / 2);
+        rawTool.delete();
+        const raw = mesh.getMesh();
+        const vertex = raw.vertProperties;
+        const index = raw.triVerts;
+        toolMesh = { root: mesh, index, vertex, bounds: CSG.toBox3(mesh) };
+        send.data({ mesh_add: { id: --toolID, ind: index, pos: vertex } });
+        return;
     } else {
         mesh = cylinder(tlen, frad, frad, 20, true)
             .add(cylinder(slen, srad, srad, 20, true).translate(0, 0, flen / 2));

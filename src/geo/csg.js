@@ -116,10 +116,12 @@ function indexVertices(pos) {
 }
 
 let Instance;
-manifold({
+const ready = manifold({
     locateFile() { return "../wasm/manifold.wasm" }
 }).then(inst => {
         inst.setup();
         Instance = inst;
         CSG.Instance = () => { return Instance };
+        return inst;
 });
+CSG.ready = ready;

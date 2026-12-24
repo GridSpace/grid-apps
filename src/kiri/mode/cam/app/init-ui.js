@@ -691,7 +691,11 @@ export function init() {
         env.isArrange = (mode === VIEWS.ARRANGE);
         env.isPreview = (mode === VIEWS.PREVIEW);
         env.isAnimate = (mode === VIEWS.ANIMATE);
-        animFn().animate_clear(api);
+        // Do not tear down the active animation worker session when entering Animate view
+        // (animate() starts animate_setup right before calling api.view.set_animate()).
+        if (!env.isAnimate) {
+            animFn().animate_clear(api);
+        }
         clearPops();
         if (env.isCamMode && env.isPreview) {
             WIDGETS.setAxisIndex(0);
