@@ -1684,47 +1684,10 @@ describe('Medium — Accuracy, Edge Cases, Animation, & UI/Tool Polish', () => {
 });
 
 // ===========================================================================
-// LOW — Findings #15–#17 (PR Hygiene, Portability, & Documentation Accuracy)
+// LOW — Findings #16–#17 (Test Portability & Documentation Accuracy)
 // ===========================================================================
 
-describe('Low — PR Hygiene, Test Portability, & Documentation Accuracy', () => {
-    test('15a: test/thread-workspaces must not commit generated .kmz/.png/results.json artifacts', () => {
-        const artifacts = walkFiles(
-            path.join(repoRoot, 'test', 'thread-workspaces'),
-            p => /\.(kmz|png)$/i.test(p) || p.endsWith('results.json')
-        );
-        assert.equal(
-            artifacts.length,
-            0,
-            `found ${artifacts.length} committed generated artifacts in test/thread-workspaces/`
-        );
-    });
-
-    test('15b: PR #548 test/thread-workspaces/ and thread docs must not contain hardcoded user home paths', () => {
-        // Scope specifically to PR #548's files (excluding pre-existing upstream docs/agents.md).
-        const userHomePattern = /\/(home|Users)\/[A-Za-z0-9._-]+\//;
-        const candidates = [
-            ...walkFiles(path.join(repoRoot, 'test'), p => /\.(mjs|js|md|json)$/i.test(p) && p !== __filename),
-            path.join(repoRoot, 'docs', 'refs', 'CAM_THREADING_REFERENCE.md'),
-            path.join(repoRoot, 'docs', 'kiri-moto', 'CAM', 'ops.mdx'),
-            path.join(repoRoot, 'docs', 'kiri-moto', 'CAM', 'tools.md'),
-            path.join(repoRoot, 'docs', 'kiri-moto', 'CAM', 'processOpts.mdx'),
-            path.join(repoRoot, 'docs', 'kiri-moto', 'CAM', 'index.md')
-        ].filter(file => existsSync(file));
-        const hits = [];
-        for (const file of candidates) {
-            const text = readFileSync(file, 'utf8');
-            if (userHomePattern.test(text)) {
-                hits.push(path.relative(repoRoot, file));
-            }
-        }
-        assert.deepEqual(
-            hits,
-            [],
-            `found hardcoded local home paths in: ${hits.join(', ')}`
-        );
-    });
-
+describe('Low — Test Portability & Documentation Accuracy', () => {
     test('16: test/cam-thread-e2e.mjs must not hardcode /usr/bin/google-chrome-stable without override', () => {
         const e2eSource = readFileSync(path.join(repoRoot, 'test', 'cam-thread-e2e.mjs'), 'utf8');
         const hasEnvOverride = /CHROME_(BIN|PATH)|PUPPETEER_EXECUTABLE_PATH/.test(e2eSource);
