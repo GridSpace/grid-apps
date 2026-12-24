@@ -7,6 +7,7 @@ import { Tool } from '../core/tool.js';
 import { opFlip } from './cl-flip.js';
 import { selectHoles } from './cl-hole.js';
 import { selectHelical } from './cl-helical.js';
+import { selectThread, selectMatchingThreads } from './cl-thread.js';
 import { surfaceAdd } from './cl-surface.js';
 import { traceAdd, traceClear, traceLoad } from './cl-trace.js';
 import { startFaceUp } from '../../../app/face-tool.js';
@@ -110,12 +111,20 @@ export function createPopOp(type, map) {
             const { tool } = new Tool(settings, op.rec.tool); //get tool by id
             const opType = op.rec.type
             const drillingOp = opType == "drill" || ( opType == "register" && op.rec.axis != "-" )
+            const threadingOp = opType == "thread";
+            const allowsThreadMill = threadingOp || opType == "helical";
 
             if (!drillingOp && tool.type == "drill") {
                 alerts.show(`Warning: Drills should not be used for non-drilling operations.`)
             }
             else if (drillingOp && tool.type != "drill") {
                 alerts.show(`Warning: Only drills should be used for drilling operations.`)
+            }
+            else if (threadingOp && tool.type != "threadmill" && !op.rec.allowAnyTool) {
+                alerts.show(`Warning: Select a thread mill tool (or enable "allow any tool").`)
+            }
+            else if (!allowsThreadMill && tool.type == "threadmill") {
+                alerts.show(`Warning: Thread mills should only be used for thread or helical operations.`)
             }
 
             for (let [key, val] of Object.entries(op.rec)) {
@@ -679,6 +688,65 @@ export function createPopOps() {
         actions: UC.newRow([
             UC.newButton(LANG.select, selectHelical, {title:LANG.cd_seli_l}),
         ], {class:"ext-buttons f-col"})
+    };
+
+    createPopOp('thread', {
+        tool:          'camThreadTool',
+        standard:      'camThreadStandard',
+        metricPreset:  'camThreadMetricPreset',
+        uncPreset:     'camThreadUncPreset',
+        unfPreset:     'camThreadUnfPreset',
+        pitch:         'camThreadPitch',
+        radialDepth:   'camThreadRadialDepth',
+        refDiam:       'camThreadRefDiam',
+        pitchOffset:   'camThreadPitchOffset',
+        hand:          'camThreadHand',
+        direction:     'camThreadDirection',
+        passes:        'camThreadPasses',
+        stepMode:      'camThreadStepMode',
+        springPasses:  'camThreadSpringPasses',
+        fromTop:       'camThreadFromTop',
+        topOffset:     'camThreadTopOffset',
+        threadDepth:   'camThreadDepth',
+        bottomClear:   'camThreadBottomClear',
+        thru:          'camThreadThru',
+        spindle:       'camThreadSpindle',
+        feed:          'camThreadSpeed',
+        rate:          'camThreadDownSpeed',
+        feedComp:      'camThreadFeedComp',
+        allowAnyTool:  'camThreadAllowAnyTool',
+    }).inputs = {
+        tool:          UC.newSelect(LANG.cc_tool, {}, "tools"),
+        standard:      UC.newSelect(LANG.ct_std_s, { title: LANG.ct_std_l }, "threadstd"),
+        metricPreset:  UC.newSelect(LANG.ct_pre_s, { title: LANG.ct_pre_l, show: () => env.poppedRec.standard === 'metric' }, "threadmetric"),
+        uncPreset:     UC.newSelect(LANG.ct_pre_s, { title: LANG.ct_pre_l, show: () => env.poppedRec.standard === 'unc' }, "threadunc"),
+        unfPreset:     UC.newSelect(LANG.ct_pre_s, { title: LANG.ct_pre_l, show: () => env.poppedRec.standard === 'unf' }, "threadunf"),
+        pitch:         UC.newInput(LANG.ct_pit_s, { title: LANG.ct_pit_l, convert: toFloat, units: true, bound: UC.bound(0, Infinity), show: () => env.poppedRec.standard === 'custom' }),
+        radialDepth:   UC.newInput(LANG.ct_rad_s, { title: LANG.ct_rad_l, convert: toFloat, units: true, bound: UC.bound(0, Infinity), show: () => env.poppedRec.standard === 'custom' }),
+        refDiam:       UC.newSelect(LANG.ct_ref_s, { title: LANG.ct_ref_l }, "threadref"),
+        pitchOffset:   UC.newInput(LANG.ct_pof_s, { title: LANG.ct_pof_l, convert: toFloat, units: true }),
+        sep:           UC.newBlank({ class: "pop-sep" }),
+        hand:          UC.newSelect(LANG.ct_hand_s, { title: LANG.ct_hand_l }, "threadhand"),
+        direction:     UC.newSelect(LANG.ct_dir_s, { title: LANG.ct_dir_l }, "threaddir"),
+        passes:        UC.newInput(LANG.ct_pass_s, { title: LANG.ct_pass_l, convert: toInt, bound: UC.bound(1, 50) }),
+        stepMode:      UC.newSelect(LANG.ct_step_s, { title: LANG.ct_step_l, show: () => env.poppedRec.passes > 1 }, "threadstep"),
+        springPasses:  UC.newInput(LANG.ct_spr_s, { title: LANG.ct_spr_l, convert: toInt, bound: UC.bound(0, 10) }),
+        sep:           UC.newBlank({ class: "pop-sep" }),
+        spindle:       UC.newInput(LANG.cc_spnd_s, { title: LANG.cc_spnd_l, convert: toInt, show: hasSpindle }),
+        feed:          UC.newInput(LANG.cc_feed_s, { title: LANG.cc_feed_l, convert: toFloat, units: true }),
+        rate:          UC.newInput(LANG.cc_plng_s, { title: LANG.cc_plng_l, convert: toFloat, units: true }),
+        feedComp:      UC.newBoolean(LANG.ct_fcm_s, undefined, { title: LANG.ct_fcm_l }),
+        allowAnyTool:  UC.newBoolean(LANG.ct_any_s, undefined, { title: LANG.ct_any_l }),
+        sep:           UC.newBlank({ class: "pop-sep" }),
+        fromTop:       UC.newBoolean(LANG.cd_ftop_s, undefined, { title: LANG.cd_ftop_l }),
+        topOffset:     UC.newInput(LANG.ct_top_s, { title: LANG.ct_top_l, convert: toFloat, units: true }),
+        threadDepth:   UC.newInput(LANG.ct_dep_s, { title: LANG.ct_dep_l, convert: toFloat, units: true, bound: UC.bound(0, Infinity) }),
+        bottomClear:   UC.newInput(LANG.ct_bcl_s, { title: LANG.ct_bcl_l, convert: toFloat, units: true, bound: UC.bound(0, Infinity) }),
+        thru:          UC.newInput(LANG.cd_thru_s, { title: LANG.cd_thru_l, convert: toFloat, units: true, bound: UC.bound(0, Infinity) }),
+        actions: UC.newRow([
+            UC.newButton(LANG.select, selectThread, { title: LANG.ct_sel_l }),
+            UC.newButton(LANG.ct_mat_s, selectMatchingThreads, { title: LANG.ct_mat_l }),
+        ], { class: "ext-buttons f-row" })
     };
 
     createPopOp('flip', {

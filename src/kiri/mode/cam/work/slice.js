@@ -179,6 +179,7 @@ export async function cam_slice(settings, widget, onupdate, ondone) {
     let slicer;
     let state = {
         addSlices,
+        alert,
         axisIndex,
         axisRotation,
         bounds,
@@ -621,10 +622,10 @@ export function cylinder_find (widget, face){
     return widget.tool.findCylinderSurface(face);
 }
 
-export function cylinder_poly_find(widget, face) {
-    let faces = cylinder_find(widget, face);
-    let vert = widget.getGeoVertices({ unroll: true, translate: true }).map(v => v.round(4));
-    let slicer = new cam_slicer(widget, {});
+export function cylinder_poly_find(widget, face, cache = null) {
+    let faces = cache?.faces ?? cylinder_find(widget, face);
+    let vert = cache?.vert ?? widget.getGeoVertices({ unroll: true, translate: true }).map(v => v.round(4));
+    let slicer = cache?.slicer ?? new cam_slicer(widget, {});
     let firstOffset = faces[0] * 9;
     let [x1, y1, z1, x2, y2, z2, x3, y3, z3] = Array.from(vert.subarray(firstOffset, firstOffset + 9));
     let zs = [z1, z2, z3].map(z => z.round(5));
@@ -677,6 +678,83 @@ export function cylinder_poly_find(widget, face) {
         dotProd = normal.dot(delta),
         interior = dotProd < 0
     return { faces, zmin, zmax, poly, circular, area, diam, center, interior }
+}
+
+/**
+ * Scan a widget's mesh for all vertical cylindrical surfaces (internal holes
+ * or external bosses) matching any requested { diam, interior } target within
+ * the given diameter tolerance (in mm).
+ *
+ * @param {object} widget - CAM widget
+ * @param {Array<{ diam: number, interior: boolean|null }>} targets - Match templates
+ * @param {number} [tolerance=0.15] - Allowed absolute diameter difference in mm
+ * @returns {Array<{ face: number, faces: number[], diam: number, interior: boolean, center: object, zmin: number, zmax: number }>}
+ */
+export function cylinder_find_matching(widget, targets, tolerance = 0.15) {
+    if (!Array.isArray(targets) || !targets.length) {
+        return [];
+    }
+    CAM.surface_prep(widget, false);
+    const indexed = widget.tool.getIndex();
+    const faceData = indexed.faces;
+    const totalFaces = faceData.length / 6;
+    const visitedFaces = new Set();
+    const matched = [];
+
+    // Hoist full-mesh vertex unrolling and slicer setup once across the whole scan
+    // so non-circular walls do not trigger O(N^2) allocations.
+    const vert = widget.getGeoVertices({ unroll: true, translate: true }).map(v => v.round(4));
+    const slicer = new cam_slicer(widget, {});
+
+    for (let faceId = 0; faceId < totalFaces; faceId++) {
+        if (visitedFaces.has(faceId)) {
+            continue;
+        }
+        // Only inspect faces perpendicular to the Z axis (vertical cylinder walls).
+        const normalZ = faceData[faceId * 6 + 2];
+        if (Math.abs(normalZ) > 1e-4) {
+            continue;
+        }
+        // Discover the entire connected vertical face group first and mark every member
+        // visited immediately so rejected non-circular walls are evaluated only once.
+        let faces;
+        try {
+            faces = widget.tool.findCylinderSurface(faceId);
+        } catch (error) {
+            visitedFaces.add(faceId);
+            continue;
+        }
+        visitedFaces.add(faceId);
+        if (!Array.isArray(faces) || !faces.length) {
+            continue;
+        }
+        for (const memberFace of faces) {
+            visitedFaces.add(memberFace);
+        }
+        let info;
+        try {
+            info = cylinder_poly_find(widget, faceId, { faces, vert, slicer });
+        } catch (error) {
+            continue;
+        }
+        const matchesTarget = targets.some(target =>
+            Math.abs(info.diam - target.diam) <= tolerance &&
+            (target.interior === null || target.interior === undefined || target.interior === info.interior)
+        );
+        if (matchesTarget) {
+            matched.push({
+                face: info.faces[0],
+                faces: info.faces,
+                diam: info.diam,
+                interior: info.interior,
+                center: info.center,
+                zmin: info.zmin,
+                zmax: info.zmax
+            });
+        }
+    }
+
+    return matched;
 }
 
 /**

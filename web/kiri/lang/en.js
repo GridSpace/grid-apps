@@ -115,6 +115,11 @@ self.lang['en-us'] = {
     td_shft:        "shaft",        // endmill shaft specs
     td_flut:        "flute",        // endmill flute specs
     td_tapr:        "taper",        // endmill taper specs
+    td_thrd:        "thread",       // threadmill cutter specs
+    td_neck:        "neck diam",
+    td_tang:        "angle",
+    td_tcnt:        "teeth",
+    td_tpit:        "pitch",
 
     // DEVICE dialog groups
     dv_gr_dev:      "device",
@@ -676,6 +681,44 @@ self.lang['en-us'] = {
     ch_rvrs_l:      ["reverse helical z-axis direction","low-Z to high-Z when checked","useful for thread milling","not recommended for other operations"],
     ch_clkw_s:      "clockwise",
     ch_clkw_l:      ["reverse helical rotation around cylinder","clockwise when checked"],
+
+    // CNC THREAD milling
+    ct_menu:        "thread",
+    ct_std_s:       "standard",
+    ct_std_l:       ["thread specification standard","ISO metric, UNC, UNF preset or custom"],
+    ct_pre_s:       "preset",
+    ct_pre_l:       ["standard thread size preset","auto-fills pitch and major/minor diameters"],
+    ct_pit_s:       "pitch",
+    ct_pit_l:       ["axial thread pitch","distance between adjacent crests","in workspace units"],
+    ct_rad_s:       "radial depth",
+    ct_rad_l:       ["radial cut depth per side","0 auto-computes ISO/ASME depth from pitch and angle"],
+    ct_ref_s:       "cyl diameter",
+    ct_ref_l:       ["meaning of selected cylinder diameter","minor (tap drill) adds depth for internal holes","major (nominal) cuts threads to selected diameter"],
+    ct_pof_s:       "pitch offset",
+    ct_pof_l:       ["diameter fit allowance","positive loosens fit (larger internal / smaller external)","negative tightens fit"],
+    ct_hand_s:      "hand",
+    ct_hand_l:      ["right-hand or left-hand thread","sets helix direction automatically"],
+    ct_dir_s:       "cut direction",
+    ct_dir_l:       ["climb or conventional milling","auto-computes CW/CCW and top-down/bottom-up"],
+    ct_pass_s:      "passes",
+    ct_pass_l:      ["number of radial depth passes"],
+    ct_step_s:      "step mode",
+    ct_step_l:      ["radial stepover distribution","constant area keeps V-tooth chip load even","equal divides radial depth linearly"],
+    ct_spr_s:       "spring passes",
+    ct_spr_l:      ["extra zero-depth finish passes at final diameter","reduces tool deflection taper"],
+    ct_top_s:       "top offset",
+    ct_top_l:       ["axial offset from thread top Z","positive raises start, negative lowers start"],
+    ct_dep_s:       "thread depth",
+    ct_dep_l:       ["explicit thread depth from top Z","0 uses full cylinder height"],
+    ct_bcl_s:       "bottom clear",
+    ct_bcl_l:       ["safety clearance above hole bottom","prevents tool tip crashing blind hole floor"],
+    ct_fcm_s:       "feed comp",
+    ct_fcm_l:       ["adjust centerline feedrate for cutter radius","keeps peripheral tooth speed accurate"],
+    ct_any_s:       "allow any tool",
+    ct_any_l:       ["allow non-threadmill tools for custom/testing paths"],
+    ct_sel_l:       ["click cylindrical holes or bosses to thread"],
+    ct_mat_s:       "match",
+    ct_mat_l:       ["select all cylinders matching selected size/type","or matching active preset diameter"],
 
     // CNC FLIP
     cf_menu:        "flip",

@@ -5,7 +5,7 @@ import { cam_slice_pre, cam_slice, holes, traces } from './slice.js';
 import { cam_prepare } from './prepare.js';
 import { cam_export } from './export.js';
 import { tool as mesh_tool } from '../../../../mesh/tool.js';
-import { cylinder_poly_find } from './slice.js';
+import { cylinder_poly_find, cylinder_find_matching } from './slice.js';
 
 import { init as init_2d } from './anim-2d.js';
 import { init as init_3d } from './anim-3d.js';
@@ -108,6 +108,16 @@ function init(worker) {
             send.done({error});
         }
     }
+
+    dispatch.cam_cylinder_match = async function(data, send) {
+        const { id, targets, tolerance } = data;
+        const widget = worker.cache[id];
+        try {
+            send.done(cylinder_find_matching(widget, targets, tolerance));
+        } catch (error) {
+            send.done({ error });
+        }
+    };
 }
 
 export const CAM = {
