@@ -94,12 +94,47 @@ function cylinderToggle(widget, face, onDone) {
         }
     }
     //send 
-    api.client.send("cam_cylinder_find", { id: widget.id, face }, ({ faces, error }) => {
+    api.client.send("cam_cylinder_find", { id: widget.id, face }, ({ faces, diam, interior, error }) => {
         if (faces?.length) {
             cyls[face] = faces;
             CAM.cylinder_show(widget);
         }
-        onDone({ faces: Object.keys(cyls).map(v => parseInt(v)), error });
+        onDone({ faces: Object.keys(cyls).map(v => parseInt(v)), diam, interior, error });
+    });
+}
+
+/**
+ * Inspect a single cylindrical face on a widget without toggling its selection.
+ */
+function cylinderFind(widget, face, onDone) {
+    api.client.send("cam_cylinder_find", { id: widget.id, face }, (res) => {
+        onDone(res);
+    });
+}
+
+/**
+ * Select and highlight every cylinder on a widget matching the given
+ * { diam, interior } target templates within tolerance (in mm).
+ */
+function cylinderMatch(widget, targets, tolerance, onDone) {
+    let cyls = widget._cylinders = widget._cylinders || {};
+    api.client.send("cam_cylinder_match", { id: widget.id, targets, tolerance }, (res) => {
+        if (Array.isArray(res)) {
+            for (const entry of res) {
+                const root = entry.face;
+                const alreadyIncluded = Object.values(cyls).some(group => group.contains(root));
+                if (!alreadyIncluded && entry.faces?.length) {
+                    cyls[root] = entry.faces;
+                }
+            }
+            CAM.cylinder_show(widget);
+            onDone({
+                faces: Object.keys(cyls).map(v => parseInt(v)),
+                count: Object.keys(cyls).length
+            });
+            return;
+        }
+        onDone({ faces: Object.keys(cyls).map(v => parseInt(v)), count: Object.keys(cyls).length, error: res?.error });
     });
 }
 
@@ -113,6 +148,8 @@ export const CAM = {
     surface_show,
     cylinder_show,
     cylinderToggle,
+    cylinderFind,
+    cylinderMatch,
     cylinderClear,
     surface_toggle,
     surface_clear,

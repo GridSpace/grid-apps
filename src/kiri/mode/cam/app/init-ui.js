@@ -6,6 +6,7 @@ import { animate as anim_2d, animate_clear as anim_2d_clear } from './anim-2d.js
 import { animate2 as anim_3d, animate_clear2 as anim_3d_clear } from './anim-3d.js';
 import { createPopOps } from './cl-ops.js';
 import { helicalOn, helicalDone } from './cl-helical.js';
+import { threadOn, threadDone } from './cl-thread.js';
 import { holeSelOn, selectHolesDone, clearHolesRec } from './cl-hole.js';
 import { load } from '../../../../load/file.js';
 import { Layers } from '../../../app/layers.js';
@@ -64,6 +65,7 @@ export function isDark() {
 export function clearPops() {
     if (env.func.unpop) env.func.unpop();
     helicalDone();
+    threadDone();
     originSelectDone();
     selectHolesDone();
     surfaceDone();
@@ -207,6 +209,14 @@ const opAddHelical = () => {
     traceDone();
     surfaceDone();
     let rec = env.popOp.helical.new();
+    rec.cylinders = { /* widget.id: [ faces... ] */ };
+    opAdd(rec);
+};
+
+const opAddThread = () => {
+    traceDone();
+    surfaceDone();
+    let rec = env.popOp.thread.new();
     rec.cylinders = { /* widget.id: [ faces... ] */ };
     opAdd(rec);
 };
@@ -841,6 +851,7 @@ export function init() {
             case "trace": return opAddTrace();
             case "pocket": return opAddPocket();
             case "helical": return opAddHelical();
+            case "thread": return opAddThread();
             case "area": return opAddArea();
             case "flip":
                 // only one flip op permitted
@@ -950,6 +961,9 @@ export function init() {
         if(helicalOn){
             helicalDone();
         }
+        if (threadOn) {
+            threadDone();
+        }
         unselectTraces(widget);
         if (env.flipping) {
             return;
@@ -976,6 +990,9 @@ export function init() {
         if(helicalOn){
             helicalDone();
         }
+        if (threadOn) {
+            threadDone();
+        }
         clearHolesRec(widget)
         unselectTraces(widget);
         if (env.flipping) {
@@ -998,6 +1015,9 @@ export function init() {
         }
         if(helicalOn){
             helicalDone();
+        }
+        if (threadOn) {
+            threadDone();
         }
         if (env.flipping) {
             return;

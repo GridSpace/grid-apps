@@ -179,6 +179,7 @@ export async function cam_slice(settings, widget, onupdate, ondone) {
     let slicer;
     let state = {
         addSlices,
+        alert,
         axisIndex,
         axisRotation,
         bounds,
@@ -677,6 +678,66 @@ export function cylinder_poly_find(widget, face) {
         dotProd = normal.dot(delta),
         interior = dotProd < 0
     return { faces, zmin, zmax, poly, circular, area, diam, center, interior }
+}
+
+/**
+ * Scan a widget's mesh for all vertical cylindrical surfaces (internal holes
+ * or external bosses) matching any requested { diam, interior } target within
+ * the given diameter tolerance (in mm).
+ *
+ * @param {object} widget - CAM widget
+ * @param {Array<{ diam: number, interior: boolean|null }>} targets - Match templates
+ * @param {number} [tolerance=0.15] - Allowed absolute diameter difference in mm
+ * @returns {Array<{ face: number, faces: number[], diam: number, interior: boolean, center: object, zmin: number, zmax: number }>}
+ */
+export function cylinder_find_matching(widget, targets, tolerance = 0.15) {
+    if (!Array.isArray(targets) || !targets.length) {
+        return [];
+    }
+    CAM.surface_prep(widget, false);
+    const indexed = widget.tool.getIndex();
+    const faceData = indexed.faces;
+    const totalFaces = faceData.length / 6;
+    const visitedFaces = new Set();
+    const matched = [];
+
+    for (let faceId = 0; faceId < totalFaces; faceId++) {
+        if (visitedFaces.has(faceId)) {
+            continue;
+        }
+        // Only inspect faces perpendicular to the Z axis (vertical cylinder walls).
+        const normalZ = faceData[faceId * 6 + 2];
+        if (Math.abs(normalZ) > 1e-4) {
+            continue;
+        }
+        let info;
+        try {
+            info = cylinder_poly_find(widget, faceId);
+        } catch (error) {
+            visitedFaces.add(faceId);
+            continue;
+        }
+        for (const memberFace of info.faces) {
+            visitedFaces.add(memberFace);
+        }
+        const matchesTarget = targets.some(target =>
+            Math.abs(info.diam - target.diam) <= tolerance &&
+            (target.interior === null || target.interior === undefined || target.interior === info.interior)
+        );
+        if (matchesTarget) {
+            matched.push({
+                face: info.faces[0],
+                faces: info.faces,
+                diam: info.diam,
+                interior: info.interior,
+                center: info.center,
+                zmin: info.zmin,
+                zmax: info.zmax
+            });
+        }
+    }
+
+    return matched;
 }
 
 /**
