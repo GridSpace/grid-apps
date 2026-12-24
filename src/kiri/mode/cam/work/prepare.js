@@ -672,6 +672,23 @@ export async function prepare_one(widget, settings, print, firstPoint, update) {
                 }
             }
             lastTravelBounds = undefined;
+
+            // Retract if moving longer distances, or ascending diagonally, across stock within pocket bounds
+            if (
+                !upAndOver &&
+                !lasering &&
+                (deltaXY > shortCut || (deltaZ > Math.max(tolerance, 0.001) && deltaXY > Math.max(tolerance, 0.001))) &&
+                (camForceZMax || printPoint.z < stockZ || point.z < stockZ)
+            ) {
+                // For longer travel moves, or ascending diagonal moves (e.g., exiting a depth-first
+                // pocket to a higher Z layer), within bounds that pass below stock height (or if
+                // force Z max is set), trigger an up-and-over retract to zSafe to avoid plowing
+                // through uncleared stock or vertical walls.
+                //
+                // A future improvement might add an option for a stepdown-height
+                // Z-hop for in-stock travel moves as an alternative to full zSafe clearance retracts.
+                upAndOver = "in-stock";
+            }
         } else
         // for longer moves
         if (isMove) {
