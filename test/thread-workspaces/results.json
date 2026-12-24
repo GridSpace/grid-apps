@@ -1,0 +1,811 @@
+{
+  "generatedAt": "2026-12-24T02:27:26.018Z",
+  "serverUrl": "http://127.0.0.1:8765/kiri/?mode:CAM",
+  "crossOriginIsolated": true,
+  "consoleErrors": [],
+  "pageErrors": [],
+  "results": [
+    {
+      "id": "01-tool-editor",
+      "title": "Tool Editor — Single-Point & Multi-Form Threadmills",
+      "status": "PASS",
+      "kmz": "01-tool-editor.kmz",
+      "screenshots": [
+        "screenshots/01-tool-editor-single.png",
+        "screenshots/01-tool-editor-multiform.png"
+      ],
+      "metrics": {
+        "kmzBytes": 135399,
+        "singleInfo": {
+          "idx": 13,
+          "polys": 2,
+          "neckRowVisible": true,
+          "taperRowHidden": true
+        },
+        "multiInfo": {
+          "idx": 9,
+          "polys": 2,
+          "teethVal": "3",
+          "pitchVal": "1"
+        }
+      },
+      "checks": [
+        "Thread parameter group visible; Taper group hidden for threadmill",
+        "Single-point SVG rendered 2 mirrored polygons",
+        "Multi-form 3T SVG rendered 2 mirrored polygons (teeth=3, pitch=1)"
+      ]
+    },
+    {
+      "id": "02-internal-blind-m6",
+      "title": "Internal Blind Hole — ISO Metric M6×1.0 (RH Climb, 3+1 Passes)",
+      "status": "PASS",
+      "kmz": "02-internal-blind-m6.kmz",
+      "screenshots": [
+        "screenshots/02-internal-blind-m6-preview.png",
+        "screenshots/02-internal-blind-m6-anim.png"
+      ],
+      "metrics": {
+        "kmzBytes": 123040,
+        "roundTrip": {
+          "widgetCount": 1,
+          "opCount": 3,
+          "opTypes": [
+            "drill",
+            "thread",
+            "|"
+          ]
+        },
+        "matchedCount": 1,
+        "alerts": [],
+        "gcode": {
+          "totalLines": 172,
+          "g0Count": 7,
+          "g1Count": 8,
+          "g2Count": 0,
+          "g3Count": 152,
+          "g1WithIJCount": 0,
+          "minArcZ": 4.75,
+          "maxArcZ": 14,
+          "arcFeeds": [
+            250
+          ],
+          "excerpt": [
+            "G21",
+            "G90",
+            "M6 T14",
+            "G0 Z16.0 F3000",
+            "G0 X0.0 Y0.0",
+            "G1 Z14.0 F250",
+            "G1 Z9.0",
+            "G0 Z10.0 F3000",
+            "G1 Z4.0 F250",
+            "G0 Z16.0 F3000",
+            "M6 T8",
+            "G0 Z16.0",
+            "G0 X0.0 Y0.0",
+            "G1 Z14.1000 F500",
+            "G1 Z4.5000 F200",
+            "G3 X0.7871 Y0.0 Z4.7500 F250 I0.3936 J0",
+            "G3 X0.0 Y0.7872 Z5.0 I-0.7872 J0",
+            "G3 X-0.7872 Y0.0 Z5.2500 I-0.0000 J-0.7872"
+          ]
+        },
+        "animProgress": 100
+      },
+      "checks": [
+        "152 CCW G3 helical arc lines emitted (0 G1 lines with I/J)",
+        "Bottom clearance honored: min arc Z = 4.75 mm (>= 4.5 mm)",
+        "Centerline feedrate compensated from 750 -> 250 mm/min"
+      ]
+    },
+    {
+      "id": "03-internal-through-m8",
+      "title": "Internal Through-Hole — ISO Metric M8×1.25 (Open Bore at Z=0)",
+      "status": "PASS",
+      "kmz": "03-internal-through-m8.kmz",
+      "screenshots": [
+        "screenshots/03-internal-through-m8-preview.png",
+        "screenshots/03-internal-through-m8-anim.png"
+      ],
+      "metrics": {
+        "kmzBytes": 128457,
+        "roundTrip": {
+          "widgetCount": 1,
+          "opCount": 3,
+          "opTypes": [
+            "drill",
+            "thread",
+            "|"
+          ]
+        },
+        "matchedCount": 1,
+        "alerts": [],
+        "gcode": {
+          "totalLines": 104,
+          "g0Count": 8,
+          "g1Count": 7,
+          "g2Count": 0,
+          "g3Count": 84,
+          "g1WithIJCount": 0,
+          "minArcZ": -0.6875,
+          "maxArcZ": 12,
+          "arcFeeds": [
+            300
+          ],
+          "excerpt": [
+            "G21",
+            "G90",
+            "M6 T15",
+            "G0 Z14.0 F3000",
+            "G0 X0.0 Y0.0",
+            "G1 Z12.0 F250",
+            "G1 Z7.0",
+            "G0 Z8.0 F3000",
+            "G1 Z3.0 F250",
+            "G0 Z4.0 F3000",
+            "G1 Z-1.0 F250",
+            "G0 Z14.0 F3000",
+            "M6 T8",
+            "G0 Z14.0",
+            "G0 X0.0 Y0.0",
+            "G1 Z12.1000 F500",
+            "G1 Z-1.0 F200",
+            "G3 X1.8228 Y0.0 Z-0.6875 F300 I0.9114 J0"
+          ]
+        },
+        "animProgress": 100
+      },
+      "checks": [
+        "84 G3 helical arcs extending down to Z = -0.6875 mm",
+        "Through-hole clipped cleanly open at Z = 0 with no zero-thickness floor skin"
+      ]
+    },
+    {
+      "id": "04-external-boss-m8",
+      "title": "External Boss — ISO Metric M8×1.25 (RH Climb, Top-Down G2)",
+      "status": "PASS",
+      "kmz": "04-external-boss-m8.kmz",
+      "screenshots": [
+        "screenshots/04-external-boss-m8-preview.png",
+        "screenshots/04-external-boss-m8-anim.png"
+      ],
+      "metrics": {
+        "kmzBytes": 123293,
+        "roundTrip": {
+          "widgetCount": 1,
+          "opCount": 3,
+          "opTypes": [
+            "rough",
+            "thread",
+            "|"
+          ]
+        },
+        "matchedCount": 1,
+        "alerts": [],
+        "gcode": {
+          "totalLines": 297,
+          "g0Count": 49,
+          "g1Count": 127,
+          "g2Count": 110,
+          "g3Count": 6,
+          "g1WithIJCount": 0,
+          "minArcZ": 4.5,
+          "maxArcZ": 13.6875,
+          "arcFeeds": [
+            800,
+            647.4329
+          ],
+          "excerpt": [
+            "G21",
+            "G90",
+            "M6 T1",
+            "G0 Z16.0 F3000",
+            "G0 X0.0 Y0.0",
+            "G0 X14.9990 Y14.9990 F800",
+            "G1 Z11.6667 F250",
+            "G1 X-14.9990 F640",
+            "G1 Y-14.9990",
+            "G1 X14.9990",
+            "G1 Y14.9990",
+            "G0 X12.1415 Y12.1415 F800",
+            "G1 X-12.1415",
+            "G1 Y-12.1415",
+            "G1 X12.1415",
+            "G1 Y12.1415",
+            "G0 X9.2840 Y9.2840",
+            "G1 X8.9369"
+          ]
+        },
+        "animProgress": 100
+      },
+      "checks": [
+        "110 top-down CW G2 helical cutting arcs preserved (dz < 0)",
+        "6 opposite-winding CCW G3 tangential lead-in/out arcs",
+        "Upscaled external centerline feed = 800, 647.4329 mm/min (base 400)"
+      ]
+    },
+    {
+      "id": "05-left-hand-internal-conv",
+      "title": "Left-Hand Internal — M8×1.25 Conventional (CW G2 Bottom-Up)",
+      "status": "PASS",
+      "kmz": "05-left-hand-internal-conv.kmz",
+      "screenshots": [
+        "screenshots/05-left-hand-internal-conv-preview.png",
+        "screenshots/05-left-hand-internal-conv-anim.png"
+      ],
+      "metrics": {
+        "kmzBytes": 122922,
+        "roundTrip": {
+          "widgetCount": 1,
+          "opCount": 3,
+          "opTypes": [
+            "drill",
+            "thread",
+            "|"
+          ]
+        },
+        "matchedCount": 1,
+        "alerts": [],
+        "gcode": {
+          "totalLines": 80,
+          "g0Count": 7,
+          "g1Count": 6,
+          "g2Count": 62,
+          "g3Count": 0,
+          "g1WithIJCount": 0,
+          "minArcZ": 4.8125,
+          "maxArcZ": 14,
+          "arcFeeds": [
+            300
+          ],
+          "excerpt": [
+            "G21",
+            "G90",
+            "M6 T15",
+            "G0 Z16.0 F3000",
+            "G0 X0.0 Y0.0",
+            "G1 Z14.0 F250",
+            "G1 Z9.0",
+            "G0 Z10.0 F3000",
+            "G1 Z4.0 F250",
+            "G0 Z16.0 F3000",
+            "M6 T8",
+            "G0 Z16.0",
+            "G0 X0.0 Y0.0",
+            "G1 Z14.1000 F500",
+            "G1 Z4.5000 F200",
+            "G2 X1.8228 Y0.0 Z4.8125 F300 I0.9114 J0",
+            "G2 X0.0592 Y-1.8219 Z5.1185 I-1.8228 J0",
+            "G2 X-1.8190 Y-0.1184 Z5.4246 I-0.0592 J1.8219"
+          ]
+        },
+        "animProgress": 100
+      },
+      "checks": [
+        "62 CW G2 bottom-up arcs verified for LH + Conventional internal milling",
+        "Bottom clearance honored: min arc Z = 4.8125 mm"
+      ]
+    },
+    {
+      "id": "06-multiform-single-turn",
+      "title": "Multi-Form 8T Single-Turn — ISO Metric M6×1.0 (1 Rev / Pass)",
+      "status": "PASS",
+      "kmz": "06-multiform-single-turn.kmz",
+      "screenshots": [
+        "screenshots/06-multiform-single-turn-preview.png",
+        "screenshots/06-multiform-single-turn-anim.png"
+      ],
+      "metrics": {
+        "kmzBytes": 122275,
+        "roundTrip": {
+          "widgetCount": 1,
+          "opCount": 3,
+          "opTypes": [
+            "drill",
+            "thread",
+            "|"
+          ]
+        },
+        "matchedCount": 1,
+        "alerts": [],
+        "gcode": {
+          "totalLines": 30,
+          "g0Count": 7,
+          "g1Count": 6,
+          "g2Count": 0,
+          "g3Count": 12,
+          "g1WithIJCount": 0,
+          "minArcZ": 4.625,
+          "maxArcZ": 5.75,
+          "arcFeeds": [
+            200
+          ],
+          "excerpt": [
+            "G21",
+            "G90",
+            "M6 T14",
+            "G0 Z14.0 F3000",
+            "G0 X0.0 Y0.0",
+            "G1 Z12.0 F250",
+            "G1 Z8.0",
+            "G0 Z9.0 F3000",
+            "G1 Z4.0 F250",
+            "G0 Z14.0 F3000",
+            "M6 T11",
+            "G0 Z14.0",
+            "G0 X0.0 Y0.0",
+            "G1 Z12.1000 F500",
+            "G1 Z4.5000 F200",
+            "G3 X0.8525 Y0.0 Z4.6250 I0.4263 J0",
+            "G3 X0.0 Y0.8525 Z4.8750 I-0.8525 J0",
+            "G3 X-0.8525 Y0.0 Z5.1250 I-0.0000 J-0.8525"
+          ]
+        },
+        "animProgress": 100
+      },
+      "checks": [
+        "Exactly 12 G3 arcs (2 passes × [lead-in + 4×90° helix + lead-out])",
+        "8-tooth cutter simultaneously carves full depth in a single 360° revolution per pass"
+      ]
+    },
+    {
+      "id": "07-multiform-deep-phased",
+      "title": "Multi-Form 3T Deep Phased — ISO Metric M6×1.0 (Integer-Pitch Zones)",
+      "status": "PASS",
+      "kmz": "07-multiform-deep-phased.kmz",
+      "screenshots": [
+        "screenshots/07-multiform-deep-phased-preview.png",
+        "screenshots/07-multiform-deep-phased-anim.png"
+      ],
+      "metrics": {
+        "kmzBytes": 125788,
+        "roundTrip": {
+          "widgetCount": 1,
+          "opCount": 3,
+          "opTypes": [
+            "drill",
+            "thread",
+            "|"
+          ]
+        },
+        "matchedCount": 1,
+        "alerts": [],
+        "gcode": {
+          "totalLines": 53,
+          "g0Count": 12,
+          "g1Count": 6,
+          "g2Count": 0,
+          "g3Count": 30,
+          "g1WithIJCount": 0,
+          "minArcZ": 5.625,
+          "maxArcZ": 14.75,
+          "arcFeeds": [
+            200
+          ],
+          "excerpt": [
+            "G21",
+            "G90",
+            "M6 T14",
+            "G0 Z18.0 F3000",
+            "G0 X0.0 Y0.0",
+            "G1 Z16.0 F250",
+            "G1 Z11.0",
+            "G0 Z12.0 F3000",
+            "G1 Z8.0 F250",
+            "G0 Z9.0 F3000",
+            "G1 Z5.0 F250",
+            "G0 Z18.0 F3000",
+            "M6 T10",
+            "G0 Z18.0",
+            "G0 X0.0 Y0.0",
+            "G1 Z16.1000 F500",
+            "G1 Z5.5000 F200",
+            "G3 X1.0 Y0.0 Z5.6250 I0.5000 J0"
+          ]
+        },
+        "animProgress": 100
+      },
+      "checks": [
+        "30 G3 arcs (5 phased axial zones stepped by 2.0 mm)",
+        "Integer-pitch phasing keeps thread flanks aligned across zone transitions"
+      ]
+    },
+    {
+      "id": "08-imperial-unc-unf",
+      "title": "Imperial Presets — 1/4-20 UNC (+0.08 Fit) & 1/4-28 UNF",
+      "status": "PASS",
+      "kmz": "08-imperial-unc-unf.kmz",
+      "screenshots": [
+        "screenshots/08-imperial-unc-unf-preview.png",
+        "screenshots/08-imperial-unc-unf-anim.png"
+      ],
+      "metrics": {
+        "kmzBytes": 138979,
+        "roundTrip": {
+          "widgetCount": 1,
+          "opCount": 4,
+          "opTypes": [
+            "drill",
+            "thread",
+            "thread",
+            "|"
+          ]
+        },
+        "matchedCount": 2,
+        "alerts": [],
+        "gcode": {
+          "totalLines": 175,
+          "g0Count": 14,
+          "g1Count": 12,
+          "g2Count": 0,
+          "g3Count": 144,
+          "g1WithIJCount": 0,
+          "minArcZ": 4.7268,
+          "maxArcZ": 14,
+          "arcFeeds": [
+            173.3748,
+            168
+          ],
+          "excerpt": [
+            "G21",
+            "G90",
+            "M6 T14",
+            "G0 Z16.0 F3000",
+            "G0 X0.0 Y0.0",
+            "G0 X-10.0",
+            "G1 Z14.0 F250",
+            "G1 Z9.0",
+            "G0 Z10.0 F3000",
+            "G1 Z4.0 F250",
+            "G0 Z16.0 F3000",
+            "G0 X10.0",
+            "G1 Z14.0 F500",
+            "G1 Z9.0 F250",
+            "G0 Z10.0 F3000",
+            "G1 Z4.0 F250",
+            "G0 Z16.0 F3000",
+            "M6 T9"
+          ]
+        },
+        "animProgress": 100
+      },
+      "checks": [
+        "Both imperial UNC (1/4-20, +0.08 fit offset) and UNF (1/4-28) ops sliced using imperial tool #9 (0.18 in)",
+        "144 total G3 helical arcs across two independent Manifold patches"
+      ]
+    },
+    {
+      "id": "09-custom-major-equal-g1",
+      "title": "Custom Major-Ref / Equal Stepover / Linearized G1 Fallback",
+      "status": "PASS",
+      "kmz": "09-custom-major-equal-g1.kmz",
+      "screenshots": [
+        "screenshots/09-custom-major-equal-g1-preview.png",
+        "screenshots/09-custom-major-equal-g1-anim.png"
+      ],
+      "metrics": {
+        "kmzBytes": 127641,
+        "roundTrip": {
+          "widgetCount": 1,
+          "opCount": 3,
+          "opTypes": [
+            "helical",
+            "thread",
+            "|"
+          ]
+        },
+        "matchedCount": 1,
+        "alerts": [],
+        "gcode": {
+          "totalLines": 1261,
+          "g0Count": 7,
+          "g1Count": 1249,
+          "g2Count": 0,
+          "g3Count": 0,
+          "g1WithIJCount": 0,
+          "minArcZ": null,
+          "maxArcZ": null,
+          "arcFeeds": [],
+          "excerpt": [
+            "G21",
+            "G90",
+            "M6 T1",
+            "G0 Z16.0 F3000",
+            "G0 X0.0 Y0.0",
+            "G1 Z14.0 F300",
+            "G1 X1.0178 F600",
+            "G1 X1.0093 Y0.1315 Z13.9485 F300",
+            "G1 X0.9839 Y0.2608 Z13.8969",
+            "G1 X0.9419 Y0.3857 Z13.8454",
+            "G1 X0.8842 Y0.5042 Z13.7938",
+            "G1 X0.8117 Y0.6142 Z13.7423",
+            "G1 X0.7255 Y0.7139 Z13.6907",
+            "G1 X0.6272 Y0.8016 Z13.6392",
+            "G1 X0.5184 Y0.8760 Z13.5876",
+            "G1 X0.4009 Y0.9356 Z13.5361",
+            "G1 X0.2767 Y0.9795 Z13.4845",
+            "G1 X0.1478 Y1.0071 Z13.4330"
+          ]
+        },
+        "animProgress": 100
+      },
+      "checks": [
+        "0 G2/G3 lines emitted with camArcEnabled=false; 1012 linearized thread G1 moves",
+        "Equal radial stepovers (1/3, 2/3, 3/3) + custom pitch 1.5 mm + major reference Ø10.0 mm (minor Ø8.4 mm)"
+      ]
+    },
+    {
+      "id": "10-multi-hole-match-merge",
+      "title": "Multi-Hole Match Selection & Overlapping Patch Merging",
+      "status": "PASS",
+      "kmz": "10-multi-hole-match-merge.kmz",
+      "screenshots": [
+        "screenshots/10-multi-hole-match-merge-select.png",
+        "screenshots/10-multi-hole-match-merge-anim.png"
+      ],
+      "metrics": {
+        "kmzBytes": 145655,
+        "matchedCount": 4,
+        "alerts": [],
+        "gcode": {
+          "totalLines": 184,
+          "g0Count": 23,
+          "g1Count": 20,
+          "g2Count": 0,
+          "g3Count": 136,
+          "g1WithIJCount": 0,
+          "minArcZ": 3.75,
+          "maxArcZ": 12,
+          "arcFeeds": [
+            200
+          ],
+          "excerpt": [
+            "G21",
+            "G90",
+            "M6 T14",
+            "G0 Z14.0 F3000",
+            "G0 X0.0 Y0.0",
+            "G0 X-3.0",
+            "G1 Z12.0 F250",
+            "G1 Z7.5000",
+            "G0 Z8.5000 F3000",
+            "G1 Z3.0 F250",
+            "G0 Z14.0 F3000",
+            "G0 X-10.0",
+            "G1 Z12.0 F500",
+            "G1 Z7.5000 F250",
+            "G0 Z8.5000 F3000",
+            "G1 Z3.0 F250",
+            "G0 Z14.0 F3000",
+            "G0 X10.0 Y6.0"
+          ]
+        }
+      },
+      "checks": [
+        "Matched all 4 × Ø5.0 mm holes and correctly excluded Ø8.0 mm decoy hole",
+        "Adjacent holes at x=-10 and x=-3 (7 mm apart) merge into a single seamless Manifold patch",
+        "136 total G3 helical arcs across all 4 threaded holes"
+      ]
+    },
+    {
+      "id": "11-counterbore-post-chamfer",
+      "title": "Stepped Counterbore + Explicit Depth + Post-Thread Endmill Cut",
+      "status": "PASS",
+      "kmz": "11-counterbore-post-chamfer.kmz",
+      "screenshots": [
+        "screenshots/11-counterbore-post-chamfer-preview.png",
+        "screenshots/11-counterbore-post-chamfer-anim.png"
+      ],
+      "metrics": {
+        "kmzBytes": 134337,
+        "roundTrip": {
+          "widgetCount": 1,
+          "opCount": 5,
+          "opTypes": [
+            "drill",
+            "rough",
+            "thread",
+            "level",
+            "|"
+          ]
+        },
+        "matchedCount": 1,
+        "alerts": [],
+        "gcode": {
+          "totalLines": 703,
+          "g0Count": 21,
+          "g1Count": 631,
+          "g2Count": 0,
+          "g3Count": 44,
+          "g1WithIJCount": 0,
+          "minArcZ": 5.75,
+          "maxArcZ": 11,
+          "arcFeeds": [
+            200
+          ],
+          "excerpt": [
+            "G21",
+            "G90",
+            "M6 T14",
+            "G0 Z16.0 F3000",
+            "G0 X0.0 Y0.0",
+            "G1 Z14.0 F250",
+            "G1 Z9.0",
+            "G0 Z10.0 F3000",
+            "G1 Z5.5000 F250",
+            "G0 Z6.5000 F3000",
+            "G1 Z2.0 F250",
+            "G0 Z16.0 F3000",
+            "M6 T13",
+            "G0 Z16.0",
+            "G0 X0.0 Y0.0",
+            "G0 X0.9051 Y-3.3776 F600",
+            "G1 Z12.6000 F200",
+            "G1 X1.3381 Y-3.2306 F480"
+          ]
+        },
+        "animProgress": 96.5
+      },
+      "checks": [
+        "Stepped counterbore preserved when ThreadPatch activated",
+        "Explicit threadDepth=5.5 respected (min arc Z = 5.75 mm)",
+        "Post-thread 3 mm endmill level op subtracted cleanly from the active patch"
+      ]
+    },
+    {
+      "id": "12-safety-guards",
+      "title": "Safety Guards — Fit, Pitch Mismatch, Tool Type & Reach Warnings",
+      "status": "PASS",
+      "kmz": "12-safety-guards.kmz",
+      "screenshots": [
+        "screenshots/12-safety-guards-alerts.png"
+      ],
+      "metrics": {
+        "kmzBytes": 110402,
+        "oversized": [
+          "Thread: skipped internal hole Ø3.30 mm: tool Ø4.00 mm does not fit"
+        ],
+        "pitchMismatch": [
+          "Thread: skipped cylinder 1: multi-form tool pitch (1.000 mm) mismatches thread pitch (1.250 mm)"
+        ],
+        "wrongTool": [
+          "Thread: selected tool \"end 1/4\" is not a threadmill (enable \"allow any tool\" to override)"
+        ],
+        "shortReach": [
+          "Thread: thread depth (8.50 mm) exceeds tool reach (4.00 mm) on cylinder 1"
+        ]
+      },
+      "checks": [
+        "Oversized tool blocked: Thread: skipped internal hole Ø3.30 mm: tool Ø4.00 mm does not fit",
+        "Multi-form pitch mismatch blocked: Thread: skipped cylinder 1: multi-form tool pitch (1.000 mm) mismatches thread pitch (1.250 mm)",
+        "Non-threadmill blocked without override: Thread: selected tool \"end 1/4\" is not a threadmill (enable \"allow any tool\" to override)",
+        "Short flute reach warned without blocking (28 G3 arcs): Thread: thread depth (8.50 mm) exceeds tool reach (4.00 mm) on cylinder 1"
+      ]
+    },
+    {
+      "id": "13-origin-top-and-invert-x",
+      "title": "Origin Top (Z < 0), Off-Center Alignment & Invert-X Handedness",
+      "status": "PASS",
+      "kmz": "13-origin-top-and-invert-x.kmz",
+      "screenshots": [
+        "screenshots/13-origin-top-and-invert-x-preview.png",
+        "screenshots/13-origin-top-and-invert-x-anim.png"
+      ],
+      "metrics": {
+        "kmzBytes": 132235,
+        "roundTrip": {
+          "widgetCount": 1,
+          "opCount": 3,
+          "opTypes": [
+            "drill",
+            "thread",
+            "|"
+          ]
+        },
+        "matchedCount": 1,
+        "alerts": [],
+        "gcode": {
+          "totalLines": 95,
+          "g0Count": 8,
+          "g1Count": 6,
+          "g2Count": 0,
+          "g3Count": 76,
+          "g1WithIJCount": 0,
+          "minArcZ": -9.26,
+          "maxArcZ": -0.01,
+          "arcFeeds": [
+            200
+          ],
+          "excerpt": [
+            "G21",
+            "G90",
+            "M6 T14",
+            "G0 Z1.9900 F3000",
+            "G0 X0.0 Y0.0",
+            "G0 X21.0 Y11.0",
+            "G1 Z-0.0100 F250",
+            "G1 Z-5.0100",
+            "G0 Z-4.0100 F3000",
+            "G1 Z-10.0100 F250",
+            "G0 Z1.9900 F3000",
+            "M6 T8",
+            "G0 Z1.9900",
+            "G0 X21.0 Y11.0",
+            "G1 Z0.0900 F500",
+            "G1 Z-9.5100 F200",
+            "G3 X21.8525 Y11.0 Z-9.2600 I0.4263 J0",
+            "G3 X21.0 Y11.8525 Z-9.0100 I-0.8525 J0"
+          ]
+        },
+        "animProgress": 100
+      },
+      "checks": [
+        "All helical cutting Z strictly negative under camOriginTop=true (-9.26..-0.01 mm)",
+        "Off-center hole (6, -4) aligns seamlessly between heightmap and ThreadPatch",
+        "outputInvertX=true correctly flipped 76 G3 arcs -> 76 G2 arcs"
+      ]
+    },
+    {
+      "id": "14-indexed-anim3d-threadmill",
+      "title": "Indexed / 3D Manifold Animation (anim-3d Toothed Cutter)",
+      "status": "PASS",
+      "kmz": "14-indexed-anim3d-threadmill.kmz",
+      "screenshots": [
+        "screenshots/14-indexed-anim3d-threadmill-preview.png",
+        "screenshots/14-indexed-anim3d-threadmill-anim3d.png"
+      ],
+      "metrics": {
+        "kmzBytes": 119364,
+        "roundTrip": {
+          "widgetCount": 1,
+          "opCount": 3,
+          "opTypes": [
+            "index",
+            "thread",
+            "|"
+          ]
+        },
+        "matchedCount": 1,
+        "alerts": [],
+        "gcode": {
+          "totalLines": 49,
+          "g0Count": 3,
+          "g1Count": 4,
+          "g2Count": 0,
+          "g3Count": 38,
+          "g1WithIJCount": 0,
+          "minArcZ": 2.75,
+          "maxArcZ": 12,
+          "arcFeeds": [
+            200
+          ],
+          "excerpt": [
+            "G21",
+            "G90",
+            "M6 T8",
+            "G0 Z18.9706 F3000",
+            "G0 X0.0 Y0.0",
+            "G1 A0.0",
+            "G1 Z12.1000 F500",
+            "G1 Z2.5000 F200",
+            "G3 X1.0 Y0.0 Z2.7500 I0.5000 J0",
+            "G3 X0.0 Y1.0 Z3.0 I-1 J0",
+            "G3 X-1.0 Y0.0 Z3.2500 I-0.0000 J-1",
+            "G3 X0.0 Y-1.0 Z3.5000 I1 J-0.0000",
+            "G3 X1.0 Y0.0 Z3.7500 I0.0000 J1.0000",
+            "G3 X0.0 Y1.0 Z4.0 I-1 J0.0000",
+            "G3 X-1.0 Y0.0 Z4.2500 I-0.0000 J-1",
+            "G3 X0.0 Y-1.0 Z4.5000 I1 J-0.0000",
+            "G3 X1.0 Y0.0 Z4.7500 I0.0000 J1.0000",
+            "G3 X0.0 Y1.0 Z5.0 I-1 J0.0000"
+          ]
+        },
+        "animProgress": 100
+      },
+      "checks": [
+        "38 G3 helical arcs generated in 4th-axis indexed mode",
+        "anim-3d builds and renders the revolved toothed Manifold threadmill cutter cleanly"
+      ]
+    }
+  ]
+}
