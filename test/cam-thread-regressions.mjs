@@ -1,11 +1,13 @@
-// Regression test suite for GridSpace/grid-apps PR #548 ("[WIP] Add threading op").
+// Regression test suite for Kiri:Moto CAM thread milling (PR #548).
 // Run with:
 //   node --test --experimental-vm-modules test/cam-thread-regressions.mjs
 //
-// Each test asserts the CORRECT (fixed) behavior for one finding (or sub-issue)
-// documented in the PR #548 code review. On the unfixed PR #548 head
-// (4a142dc8e1ab71bca85daa88ecb15920e9dee50f), every test is expected to fail
-// cleanly with an AssertionError pointing directly at the defect.
+// Covers kinematics, crash/clearance/neck safety guards, split <= 90° arcs and
+// C¹ lead-in/lead-out slope matching, G-code export arc length, Z-feed limits,
+// G20 precision and scale flips, cylinder selection UI state isolation,
+// surface-scan performance, legacy tool migration, hybrid Manifold patch
+// animation (including non-SAB fallback and async setup cancellation),
+// 4th-axis indexed coordinates, tool editor safety, and E2E/doc hygiene.
 //
 // All paths are resolved relative to this file via import.meta.url so the suite
 // is completely portable across machines and checkouts.

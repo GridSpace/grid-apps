@@ -6,7 +6,7 @@ import { animate as anim_2d, animate_clear as anim_2d_clear } from './anim-2d.js
 import { animate2 as anim_3d, animate_clear2 as anim_3d_clear } from './anim-3d.js';
 import { createPopOps } from './cl-ops.js';
 import { helicalOn, helicalDone } from './cl-helical.js';
-import { threadOn, threadDone } from './cl-thread.js';
+import { threadDone } from './cl-thread.js';
 import { holeSelOn, selectHolesDone, clearHolesRec } from './cl-hole.js';
 import { load } from '../../../../load/file.js';
 import { Layers } from '../../../app/layers.js';
@@ -965,9 +965,8 @@ export function init() {
         if(helicalOn){
             helicalDone();
         }
-        if (threadOn) {
-            threadDone();
-        }
+        // Clear match-only highlights too even when select mode was never entered.
+        threadDone();
         unselectTraces(widget);
         if (env.flipping) {
             return;
@@ -994,9 +993,8 @@ export function init() {
         if(helicalOn){
             helicalDone();
         }
-        if (threadOn) {
-            threadDone();
-        }
+        // Clear match-only highlights too even when select mode was never entered.
+        threadDone();
         clearHolesRec(widget)
         unselectTraces(widget);
         if (env.flipping) {
@@ -1020,9 +1018,8 @@ export function init() {
         if(helicalOn){
             helicalDone();
         }
-        if (threadOn) {
-            threadDone();
-        }
+        // Clear match-only highlights too even when select mode was never entered.
+        threadDone();
         if (env.flipping) {
             return;
         }

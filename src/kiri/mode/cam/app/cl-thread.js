@@ -72,7 +72,6 @@ export function selectThread() {
         CAM.cylinderToggle(widget, faceId, (result) => {
             if (result?.error) {
                 api.show.alert(result.error, 3000);
-                console.log(result.error);
                 return;
             }
             highlightedWidgets.add(widget);

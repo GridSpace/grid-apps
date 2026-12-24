@@ -31,8 +31,8 @@ const repoRoot = path.resolve(__dirname, '..');
 const outputDir = path.join(repoRoot, 'test', 'thread-workspaces');
 const screenshotDir = path.join(outputDir, 'screenshots');
 
-const SERVER_PORT = 8765;
-const CDP_PORT = 9233;
+const SERVER_PORT = Number(process.env.SERVER_PORT) || 8765;
+const CDP_PORT = Number(process.env.CDP_PORT) || 9233;
 const SERVER_URL = `http://127.0.0.1:${SERVER_PORT}/kiri/?mode:CAM`;
 
 // Optional CLI filter: node test/cam-thread-e2e.mjs 02-internal-blind-m6

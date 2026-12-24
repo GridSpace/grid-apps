@@ -22,22 +22,22 @@ Adds full CAM thread-milling support to Kiri:Moto across internal holes and exte
 | File                                  | Role in Threading Integration                                                                                                                                                                                                     |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/kiri/app/consts.js`              | Registers `{ name: "thread mill", id: "threadmill" }` and merges `getThreadSelectLists()` into global `LISTS`.                                                                                                                    |
-| `src/kiri/app/conf/defaults.js`       | Default `camThread*` process keys, sample thread mills `id: 1007` (`thread M6 4mm`) and `id: 1008` (`thread 1/4-20`), and legacy `normalize()` migration ensuring `camThreadTool` resolves to a threadmill. |
+| `src/kiri/app/conf/defaults.js`       | Default `camThread*` process keys, sample thread mills `id: 1007` (`thread M6 4mm`) and `id: 1008` (`thread 1/4-20`), and legacy `normalize()` migration ensuring `camThreadTool` resolves to a threadmill.                       |
 | `src/kiri/app/init/input.js`          | Binds thread-mill tool editor fields.                                                                                                                                                                                             |
 | `src/kiri/app/selected.js`            | Adds Enter/blur `updateTool` bindings for `ui.toolNeckDiam`, `ui.toolThreadAngle`, `ui.toolThreadTeeth`, and `ui.toolThreadPitch`.                                                                                                |
 | `src/kiri/mode/cam/core/tool.js`      | Adds `isThreadMill()`, `neckDiameter()`, `threadAngle()`, `threadTeeth()`, `threadPitch()`, `effectiveThreadPitch()`, `threadCrestOffset()`, `threadCuttingLength()`, `_buildThreadOuterContour()`, and 2D tooth profile helpers. |
 | `src/kiri/mode/cam/core/ops.js`       | Registers `"thread": OpThread` in the CAM operation map.                                                                                                                                                                          |
-| `src/kiri/mode/cam/app/init-menu.js`  | Adds the Thread Mill input group (`toolNeckDiam`, `toolThreadAngle`, `toolThreadTeeth`, `toolThreadPitch`) to the Tool Editor menu definition.                                                                                   |
-| `src/kiri/mode/cam/app/tools.js`      | Clones tools before editing, clamps `thread_angle` into `[1, 179]`, toggles threadmill vs taper editor groups, initializes defaults on type switch, and renders live mirrored SVG V-tooth previews.                                 |
+| `src/kiri/mode/cam/app/init-menu.js`  | Adds the Thread Mill input group (`toolNeckDiam`, `toolThreadAngle`, `toolThreadTeeth`, `toolThreadPitch`) to the Tool Editor menu definition.                                                                                    |
+| `src/kiri/mode/cam/app/tools.js`      | Clones tools before editing, clamps `thread_angle` into `[1, 179]`, toggles threadmill vs taper editor groups, initializes defaults on type switch, and renders live mirrored SVG V-tooth previews.                               |
 | `src/kiri/mode/cam/app/cl-ops.js`     | Defines the `createPopOp('thread', ...)` dialog and validates threadmill tool warnings.                                                                                                                                           |
 | `src/kiri/mode/cam/app/dispatch.js`   | Adds `cylinderFind`, `cylinderMatch`, and `cylinder_show` client RPC helpers for thread cylinder selection and matching.                                                                                                          |
-| `src/kiri/mode/cam/app/init-ui.js`    | Adds `opAddThread`, calls `threadDone()` on clear/deselect, and avoids calling `animate_clear` while entering Animate view.                                                                                                       |
+| `src/kiri/mode/cam/app/init-ui.js`    | Adds `opAddThread`, calls `threadDone()` unconditionally on clear/deselect and widget transform events, and avoids calling `animate_clear` while entering Animate view.                                                           |
 | `src/kiri/mode/cam/app/anim-2d.js`    | Receives and renders dynamic local Manifold patch meshes alongside the stock heightmap mesh, applies compact `cutout` descriptors in-place, and skips redundant vertex-normal recomputation on flat-shaded patch updates.         |
 | `src/kiri/mode/cam/work/slice.js`     | Exposes `cylinder_poly_find` (with optional cached vertices/slicer) and `cylinder_find_matching` with connected-wall visited tracking.                                                                                            |
 | `src/kiri/mode/cam/work/init-work.js` | Registers worker RPC handler `cam_cylinder_match` for thread cylinder matching.                                                                                                                                                   |
 | `src/kiri/mode/cam/work/prepare.js`   | Exposes `arcEnabled` and `toWidgetCoords`, preserves `helical` and work-coordinate-translated `thread` metadata, skips plunge-safety override on helical arcs and `emit = -1` samples, and reverts tool state on zero-output ops. |
-| `src/kiri/mode/cam/work/export.js`    | Emits 3D helical `G2`/`G3` with incremental `I`/`J` offsets, computes exact swept arc/helical distance, enforces `camFastFeedZ`, bumps `G20` inch precision to at least 5 decimals, and flips `G2` ↔ `G3` for odd XY sign flips.    |
-| `src/kiri/mode/cam/work/anim-2d.js`   | Initializes and drives `ThreadPatchManager` during 2D heightmap animation, guards async `animate_setup` against `animate_cleanup` races, updates `renderSteps` mid-animation, and compares stock-local Z bounds.                    |
+| `src/kiri/mode/cam/work/export.js`    | Emits 3D helical `G2`/`G3` with incremental `I`/`J` offsets, computes exact swept arc/helical distance, enforces `camFastFeedZ`, bumps `G20` inch precision to at least 5 decimals, and flips `G2` ↔ `G3` for odd XY sign flips.  |
+| `src/kiri/mode/cam/work/anim-2d.js`   | Initializes and drives `ThreadPatchManager` during 2D heightmap animation, guards async `animate_setup` against `animate_cleanup` races, updates `renderSteps` mid-animation, and compares stock-local Z bounds.                  |
 | `src/kiri/mode/cam/work/anim-3d.js`   | Preserves `thread` metadata and passes active thread pitch override to `buildToolManifold` so indexed/3D animation renders accurately pitched toothed thread mills.                                                               |
 | `src/kiri/core/print.js`              | Stores `helical` and `thread` metadata on print output records.                                                                                                                                                                   |
 | `src/kiri/run/worker.js`              | Copies `helical` and `thread` metadata across `exportAnimationRecord` / `importAnimationRecord` worker transfers.                                                                                                                 |
@@ -181,10 +181,18 @@ node --experimental-vm-modules test/cam-thread.mjs
 
 Verifies thread standards math, 8-case kinematics, pass fractions, feedrate compensation, single-point and multi-form tool paths, `G2`/`G3` vs `G1` export, `refDiam` (`minor` vs `major`), safety guards, and real `manifold-3d` WASM CSG properties (watertightness, open through-hole, undercut crest/root pitch periodicity, post-thread subtraction, external boss threading).
 
+### Regression Suite
+
+```bash
+node --test --experimental-vm-modules test/cam-thread-regressions.mjs
+```
+
+Runs 41 targeted regression tests covering multi-pass external boss retracts and internal `G1` plunges, multi-form top-down zone phasing, preset/diameter/neck safety guards, C¹ lead-in/out slope matching and `<= 90°` arc splitting, export arc length/`camFastFeedZ`/`G20` precision/scale flips, selection UI highlight cleanup and unit formatting, `cylinder_find_matching` wall deduplication, legacy `camThreadTool` migration, hybrid Manifold patch non-SAB fallback and async cleanup race safety, 4th-axis indexed coordinates, tool editor immutability/angle clamping, and E2E/doc portability.
+
 ### End-to-End Browser Suite & Loadable Workspaces
 
 ```bash
 node test/cam-thread-e2e.mjs
 ```
 
-Runs 14 end-to-end cases in headless Chrome against the local dev server, verifies preview/animation/G-code output and zero console/page errors, captures screenshots, and exports round-trip-verified `.kmz` workspaces into `test/thread-workspaces/` alongside `test/thread-workspaces/REPORT.md` and `results.json`.
+Runs 14 end-to-end cases in headless Chrome against the local dev server (configurable via `SERVER_PORT`, `CDP_PORT`, and `CHROME_PATH`/`CHROME_BIN`/`PUPPETEER_EXECUTABLE_PATH`), verifies preview/animation/G-code output and zero console/page errors, captures screenshots, and exports round-trip-verified `.kmz` workspaces and `results.json` into the git-ignored `test/thread-workspaces/` directory.
