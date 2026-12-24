@@ -294,14 +294,27 @@ export function cam_export(print, online) {
             dy = opt.dy || newpos.y - pos.y,
             dz = opt.dz || newpos.z - pos.z,
             da = newpos.a != pos.a,
-            gv = (dz >= 0 && out.emit >= 0 && out.emit <= 3) ? out.emit : 1,
-            gn = `G${gv}`,
+            allowArc = (out.emit === 2 || out.emit === 3) && (dz >= 0 || out.helical),
+            gv = allowArc ? out.emit : ((dz >= 0 && out.emit >= 0 && out.emit <= 1) ? out.emit : 1);
+
+        // If exactly one XY axis is inverted, reverse G2 <-> G3 handedness.
+        const invertX = !!spro.outputInvertX;
+        const invertY = !!spro.outputInvertY;
+        if ((gv === 2 || gv === 3) && (invertX !== invertY)) {
+            gv = gv === 2 ? 3 : 2;
+        }
+
+        let gn = `G${gv}`,
             speed = out.speed,
-            arc = out.emit == 2 || out.emit == 3,
+            arc = gv === 2 || gv === 3,
             center = out.center,
             nl = (compact_output && lastGn === gn) ? [] : [gn],
-            dist = Math.sqrt(dx * dx + dy * dy + dz * dz),
-            zDown = dz < 0 && dist > 0,
+            // Compute chord/arc length so helical feeds aren't distorted by Z-only delta.
+            linearDist = Math.sqrt(dx * dx + dy * dy + dz * dz),
+            dist = arc && center
+                ? Math.max(linearDist, Math.hypot(center.x, center.y) * Math.PI / 2)
+                : linearDist,
+            zDown = dz < 0 && dist > 0 && !out.helical,
             zMaxFeed = zDown && maxZd ? maxZd * dist / Math.abs(dz) : undefined,
             maxf = zDown && zMaxFeed ? Math.min(maxXYd || zMaxFeed, zMaxFeed) : maxXYd || speed,
             feed = Math.min(speed || maxf, maxf),
@@ -344,9 +357,13 @@ export function cam_export(print, online) {
             pos.f = feed;
             nl.append(space).append(axis.F).append(add0(consts.feed = feed * factor, true));
         }
-        if (arc) {
-            nl.append(space).append(axis.I).append(add0(center.x * factor, true))
-                .append(space).append(axis.J).append(add0(center.y * factor, true));
+        if (arc && center) {
+            // I and J are incremental relative to arc start: apply scale and axis
+            // inversion only (never origin translation offsets).
+            const relI = center.x * (scale?.x ?? 1) * (invertX ? -1 : 1) * factor;
+            const relJ = center.y * (scale?.y ?? 1) * (invertY ? -1 : 1) * factor;
+            nl.append(space).append(axis.I).append(add0(relI, true))
+                .append(space).append(axis.J).append(add0(relJ, true));
         }
 
         // temp hack to support RML1 dialect from a file extensions trigger

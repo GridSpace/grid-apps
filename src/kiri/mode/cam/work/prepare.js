@@ -304,7 +304,7 @@ export async function prepare_one(widget, settings, print, firstPoint, update) {
      * @param {number} [tool] tool number
      */
     function layerPush(point, emit, speed, tool, options) {
-        const { type, center } = options ?? {};
+        const { type, center, helical, thread } = options ?? {};
         if (debug_push && options?.type !== 'lerp') {
             let rounded = [point.x,point.y,point.z,point.a??0].map(v => v.toFixed(3));
             if (rounded.filter(v => isNaN(v)).length) console.trace('NaN');
@@ -342,7 +342,7 @@ export async function prepare_one(widget, settings, print, firstPoint, update) {
             }
             print.addOutput(layerOut, point, power, speed, tool, { type: 'laser' });
         } else {
-            print.addOutput(layerOut, point, emit, speed, tool, { type, center });
+            print.addOutput(layerOut, point, emit, speed, tool, { type, center, helical, thread });
         }
         printPoint = (point ?? printPoint).clone();
         return point;
@@ -534,9 +534,23 @@ export async function prepare_one(widget, settings, print, firstPoint, update) {
             feed = feedRate,
             shortCut = toolDiamMove,
             moveOnly = false,
+            helical = false,
+            thread,
         } = opts ?? {};
         let pointA = point.a;
         let rate = feed * factor;
+
+        // Translate absolute thread geometry metadata into work coordinates
+        // to match the translated move point used later by anim-2d.
+        if (thread) {
+            thread = {
+                ...thread,
+                cx: thread.cx + wmx,
+                cy: thread.cy + wmy,
+                zStart: thread.zStart + wmz,
+                zEnd: thread.zEnd + wmz
+            };
+        }
 
         // on operation changes:
         // 1. move to safe z of current point preserving angle
@@ -707,8 +721,9 @@ export async function prepare_one(widget, settings, print, firstPoint, update) {
             return;
         }
 
-        // plunge safety catch
-        if (deltaZ < 0 && !contouring) {
+        // plunge safety catch (skip for helical arcs and display-only arc samples
+        // so downward G2/G3 threading moves preserve their code and feedrate)
+        if (deltaZ < 0 && !contouring && !helical && emit !== 2 && emit !== 3 && emit !== -1) {
             if (debug) console.log('plunge safety', deltaZ, rate, plungeRate);
             emit = 1;
             rate = plungeRate;
@@ -721,7 +736,7 @@ export async function prepare_one(widget, settings, print, firstPoint, update) {
             emit,
             rate,
             tool,
-            { center }
+            { center, helical, thread }
         );
 
         return point;
@@ -1066,6 +1081,7 @@ export async function prepare_one(widget, settings, print, firstPoint, update) {
 
     let ops = {
         addGCode,
+        arcEnabled: camArcEnabled,
         camOut,
         clearTravelBounds() { setTravelBoundary() },
         depthOutlinePath,

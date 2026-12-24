@@ -112,6 +112,8 @@ function exportAnimationRecord(rec) {
         clockwise: rec.clockwise,
         distance: rec.distance,
         retract: rec.retract,
+        helical: rec.helical,
+        thread: rec.thread ? { ...rec.thread } : undefined,
         arcPoints: rec.arcPoints?.map(exportAnimationPoint)
     };
 }
@@ -125,6 +127,8 @@ function importAnimationRecord(rec) {
         ...rec,
         point: importAnimationPoint(rec.point),
         center: importAnimationPoint(rec.center),
+        helical: rec.helical,
+        thread: rec.thread ? { ...rec.thread } : undefined,
         arcPoints: rec.arcPoints?.map(importAnimationPoint)
     };
 }
