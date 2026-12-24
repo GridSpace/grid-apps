@@ -1,0 +1,186 @@
+# CAM Thread Milling Technical Reference
+
+**Branch:** `feature/threading` (branched from `rel-next` / `b5858e7e`)
+
+## Overview
+
+Adds full CAM thread-milling support to Kiri:Moto across internal holes and external bosses, right-hand and left-hand threads, single-point and multi-form thread mills, true 3D helical `G2`/`G3` G-code export, and hybrid local 3D Manifold patch simulation inside the heightmap-based `anim-2d` animator (plus toothed cutter geometry in `anim-3d`).
+
+## Module Map
+
+### New Source Modules
+
+| File                                    | Purpose                                                                                                                                                                                        |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/kiri/mode/cam/core/threads.js`     | ISO Metric / UNC / UNF preset tables, `computeTriangleHeight`, `computeThreadRadialDepth`, `computeThreadKinematics`, `computePassFractions`, `computeCenterlineFeed`, `getThreadSelectLists`. |
+| `src/kiri/mode/cam/app/cl-thread.js`    | Cylinder face picking UI (`selectThread`, `selectMatchingThreads`, `threadDone`, `threadOn`).                                                                                                  |
+| `src/kiri/mode/cam/work/op-thread.js`   | `OpThread` slicing and path preparation (`resolveThreadSpec`, `sampleHelicalArc`, `buildThreadPassSegments`, `computeAxialZones`).                                                             |
+| `src/kiri/mode/cam/work/anim-thread.js` | Hybrid local Manifold patch CSG engine (`buildToolManifold`, `buildHelicalCutterSegment`, `buildHeightmapPatchManifold`, `punchHeightmapCutout`, `ThreadPatchManager`).                        |
+
+### Modified Integration Files
+
+| File                                  | Role in Threading Integration                                                                                                                                                                                                     |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/kiri/app/consts.js`              | Registers `{ name: "thread mill", id: "threadmill" }` and merges `getThreadSelectLists()` into global `LISTS`.                                                                                                                    |
+| `src/kiri/app/conf/defaults.js`       | Default `camThread*` process keys and sample thread mills `id: 1007` (`thread M6 4mm`) and `id: 1008` (`thread 1/4-20`).                                                                                                          |
+| `src/kiri/app/init/input.js`          | Binds thread-mill tool editor fields.                                                                                                                                                                                             |
+| `src/kiri/app/selected.js`            | Supports thread cylinder face selection highlighting.                                                                                                                                                                             |
+| `src/kiri/mode/cam/core/tool.js`      | Adds `isThreadMill()`, `neckDiameter()`, `threadAngle()`, `threadTeeth()`, `threadPitch()`, `effectiveThreadPitch()`, `threadCrestOffset()`, `threadCuttingLength()`, `_buildThreadOuterContour()`, and 2D tooth profile helpers. |
+| `src/kiri/mode/cam/core/ops.js`       | Registers `"thread": OpThread` in the CAM operation map.                                                                                                                                                                          |
+| `src/kiri/mode/cam/app/init-menu.js`  | Adds the Thread operation entry in the CAM operation picker menu.                                                                                                                                                                 |
+| `src/kiri/mode/cam/app/tools.js`      | Toggles threadmill vs taper editor groups, initializes defaults on type switch, and renders live mirrored SVG V-tooth previews.                                                                                                   |
+| `src/kiri/mode/cam/app/cl-ops.js`     | Defines the `createPopOp('thread', ...)` dialog and validates threadmill tool warnings.                                                                                                                                           |
+| `src/kiri/mode/cam/app/dispatch.js`   | Routes thread animation controls and preserves `steps` updates while `animating` is true.                                                                                                                                         |
+| `src/kiri/mode/cam/app/init-ui.js`    | Adds `opAddThread`, calls `threadDone()` on clear/deselect, and avoids calling `animate_clear` while entering Animate view.                                                                                                       |
+| `src/kiri/mode/cam/app/anim-2d.js`    | Receives and renders dynamic local Manifold patch meshes alongside the stock heightmap mesh.                                                                                                                                      |
+| `src/kiri/mode/cam/work/slice.js`     | Exposes `cylinder_poly_find` and related helpers for detecting cylindrical holes/bosses.                                                                                                                                          |
+| `src/kiri/mode/cam/work/init-work.js` | Registers worker RPC handlers for thread cylinder matching and animation.                                                                                                                                                         |
+| `src/kiri/mode/cam/work/prepare.js`   | Propagates `arcEnabled`, `helical`, and work-coordinate-translated `thread` metadata; bypasses plunge-safety override on helical arcs and `emit = -1` samples.                                                                    |
+| `src/kiri/mode/cam/work/export.js`    | Emits 3D helical `G2`/`G3` with incremental `I`/`J` offsets, computes arc length for feed scaling, and flips `G2` ↔ `G3` when a single XY axis is inverted.                                                                       |
+| `src/kiri/mode/cam/work/anim-2d.js`   | Initializes and drives `ThreadPatchManager` during 2D heightmap animation and guards tool/mesh updates.                                                                                                                           |
+| `src/kiri/mode/cam/work/anim-3d.js`   | Uses `buildToolManifold` so indexed/3D animation renders revolved toothed thread mills.                                                                                                                                           |
+| `src/kiri/core/print.js`              | Stores `helical` and `thread` metadata on print output records.                                                                                                                                                                   |
+| `src/kiri/run/worker.js`              | Exposes worker dispatch integration for animation patch messages.                                                                                                                                                                 |
+| `src/geo/csg.js`                      | Exposes/supports Manifold CSG integration helpers.                                                                                                                                                                                |
+| `web/kiri/index.html`                 | Adds threadmill parameter inputs in the Tool Editor modal.                                                                                                                                                                        |
+| `web/kiri/lang/en.js`                 | Symlinked to `src/kiri/app/lang-en.js`; adds `td_thrd`/`td_neck`/`td_tang`/`td_tcnt`/`td_tpit` and `ct_*` strings.                                                                                                                |
+
+## Thread Geometry, Standards, and Formulas
+
+All internal calculations in `threads.js` and `op-thread.js` operate in millimeters.
+
+### Fundamental Triangle & Radial Engagement
+
+For a symmetric V-thread with pitch `P` and included angle `θ` (default `60°`):
+
+- Fundamental triangle height: `H = (P / 2) / tan(θ / 2)` (for `60°`, `H ≈ 0.8660254 * P`).
+- Internal radial engagement (ISO 68-1 / ASME B1.1): `d_int = (5 / 8) * H` (`≈ 0.5412659 * P`).
+- External radial engagement: `d_ext = (17 / 24) * H` (`≈ 0.6134347 * P`).
+
+Preset tables in `THREAD_PRESETS` cover:
+
+- **ISO Metric (`metric`)**: 18 presets from `M2x0.4` through `M24x3.0` (standard 75% tap-drill chart values).
+- **Unified Coarse (`unc`)**: 14 presets from `#4-40` through `1-8`.
+- **Unified Fine (`unf`)**: 13 presets from `#4-48` through `1-12`.
+
+### Tool Profile & Tool Zero
+
+`_buildThreadOuterContour` in `src/kiri/mode/cam/core/tool.js` builds the monotonic `(radius, z)` outer contour starting at `z = 0` (bottom edge of the lowest tooth):
+
+- Crest flat width: `pitch / 8`.
+- Each tooth `i` spans `[i * pitch, (i + 1) * pitch]` with crest centered at `(i + 0.5) * pitch`.
+- Lowest crest offset: `threadCrestOffset = 0.5 * effectiveThreadPitch`.
+- If pitch is too fine for a full flank down to `neckRadius`, flank rise is clamped so adjacent teeth meet at a root radius above `neckRadius`.
+
+### Diameter Reference (`refDiam`) & Fit Allowance (`pitchOffset`)
+
+- **Internal, `refDiam = 'minor'`**: `startRadius = wallDiam / 2`; `targetDiam = preset ? preset.major + pitchOffset : wallDiam + 2 * radialDepth + pitchOffset`. Clearance is verified against `wallDiam - 0.05 mm`.
+- **Internal, `refDiam = 'major'`**: `targetDiam = wallDiam + pitchOffset`; `impliedMinorDiam = targetDiam - 2 * radialDepth`; `startRadius = impliedMinorDiam / 2`. Clearance is verified against `impliedMinorDiam - 0.05 mm`.
+- **External boss**: `startRadius = wallDiam / 2`; `targetDiam = preset ? preset.minorExternal - pitchOffset : wallDiam - 2 * radialDepth - pitchOffset`.
+
+### Multi-Pass Radial Stepovers & Feedrate Compensation
+
+`computePassFractions(passCount, stepMode)` returns cumulative fractions ending at `1`:
+
+- `constant-area` (default): `sqrt(i / N)` for even triangular V-tooth chip cross-sectional area.
+- `equal`: `i / N` linear radial increments.
+- Spring passes append `springPasses` extra entries of `1`.
+
+`computeCenterlineFeed` adjusts the programmed centerline feedrate relative to thread diameter `D` and cutter diameter `d`:
+
+- Internal: `feed * max(0.1, (D - d) / D)`.
+- External: `feed * min(2.5, (D + d) / D)`.
+
+### Kinematics Derivation
+
+`computeThreadKinematics` assumes a clockwise (`M3`) spindle viewed from `+Z`:
+
+```js
+const clockwise = interior ? !isClimb : isClimb;
+const bottomUp = isRightHand ? !clockwise : clockwise;
+```
+
+- Internal climb = CCW (`G3`), external climb = CW (`G2`).
+- Right-hand helix climbs toward `+Z` when orbiting CCW; left-hand climbs toward `+Z` when orbiting CW.
+
+### Lead-In, Lead-Out, and Axial Zoning
+
+- **Tangential C¹ lead-in / lead-out**: 180° helical semicircles between the safe centerline (`pathRadius / 2` internal) or external clearance radius (`wallRadius + toolRadius + max(pitch, 1.0)`) and the cutting helix start/end point.
+- **Single-point (`teeth === 1`)**: one continuous axial zone over `[zFloor, zCeiling]` with `dzLead = min(pitch / 4, span / 4)`.
+- **Multi-form (`teeth > 1`)**:
+  - When `span <= teeth * pitch`, cuts one 360° turn advancing by `pitch`.
+  - When deeper, steps axially by `max(1, teeth - 1) * pitch` so consecutive passes stay in exact thread phase.
+
+### Safety Checks
+
+`OpThread.slice()` alerts and skips when:
+
+- Tool is not `threadmill` and `allowAnyTool` is false.
+- No cylinders are selected.
+- Pitch is `<= 0`.
+- Multi-form tool fixed pitch (`thread_pitch > 0`) differs from operation pitch by more than `0.01 mm`.
+- Tool diameter fails internal hole or implied minor clearance (`0.05 mm` margin).
+- Axial span `< 0.25 * pitch`.
+
+If thread depth exceeds `tool.fluteLength()`, a non-blocking reach warning is emitted.
+
+## Helical G2/G3 Pipeline
+
+1. **`OpThread.prepare()`**:
+   - Orders jobs nearest-neighbor by 2D center distance.
+   - Splits cutting helices into arcs of `≤ 90°` (`MAX_ARC_SWEEP = Math.PI / 2`) for broad CNC controller compatibility.
+   - When `arcEnabled` (`camArcEnabled`) is true, emits intermediate linearized samples (`7.5°` spacing) with `emit = -1` (used for preview/animation, skipped during G-code export) followed by the true arc endpoint with `emit = 2` (CW) or `3` (CCW), relative `{ center }`, `helical: true`, and `thread` metadata.
+   - When `arcEnabled` is false, emits linearized `emit = 1` moves.
+2. **`prepare.js`**:
+   - Passes `arcEnabled` into op preparation.
+   - Translates absolute `thread` coordinates (`cx`, `cy`, `zStart`, `zEnd`) by `(wmx, wmy, wmz)` into work coordinates.
+   - Skips the plunge-safety override for `helical`, `emit = 2`, `emit = 3`, and `emit = -1` moves so descending helical arcs preserve their `G2`/`G3` code and compensated feedrate.
+   - Preserves `{ center, helical, thread }` in `print.addOutput(...)`.
+3. **`export.js`**:
+   - Permits `G2`/`G3` when `dz >= 0 || out.helical`.
+   - Computes `dist = max(linearDist, hypot(center.x, center.y) * Math.PI / 2)` for arc moves and disables `zDown` plunge feed throttling when `out.helical` is true.
+   - Applies axis scale and `outputInvertX` / `outputInvertY` signs to incremental `I`/`J` offsets (never origin translations).
+   - Flips `G2` ↔ `G3` when `invertX !== invertY` (single-axis mirror).
+
+## Hybrid Local Manifold Patch 3D Animation
+
+Converting an entire CAM stock heightmap into a CSG solid is expensive and unnecessary for non-undercut milling. `src/kiri/mode/cam/work/anim-thread.js` implements a hybrid approach inside `anim-2d`:
+
+1. **Patch Planning (`ThreadPatchManager.planPatches`)**:
+   - Scans the flattened animation path for records containing `rec.thread` metadata or `threadmill` moves.
+   - Computes grid-aligned bounding rectangles expanded by a 2-cell margin around maximum feature/tool extent.
+   - Merges overlapping rectangles (`mergeGridRects`) into shared patches so closely spaced holes share one CSG solid.
+   - Initializes all patches as dormant (`active: false`).
+2. **Lazy Activation & Through-Hole Opening**:
+   - Each patch remains dormant until the first threadmill move enters it, so all prior roughing, drilling, counterboring, chamfering, and sloped top cuts remain baked into the heightmap grid.
+   - On activation, `buildHeightmapPatchManifold` converts only the sub-grid `[gx0..gx1, gy0..gy1]` into a watertight Manifold solid, and `punchHeightmapCutout` zeros out that rectangle on the heightmap mesh index buffer so no z-fighting occurs.
+   - When any sub-grid cell has `Z <= 0.001` (e.g., pre-drilled through-hole), the prism floor extends below `Z = 0` and is intersected with `[0, stock.z + margin]` to open through-holes cleanly.
+3. **Swept Helical Cuts & Performance Optimizations**:
+   - `buildHelicalCutterSegment` builds watertight lofted Manifold swept solids along helical arc segments.
+   - `queueVerticalPlunge` replaces purely vertical threadmill plunges/retracts (`dx === 0, dy === 0`) with a single lightweight cylinder rather than stacking overlapping toothed revolutions.
+   - `queueToolStamp` throttles redundant XY/Z tool stamps per patch (`minXYStep = max(0.4, toolDiam * 0.22)`, `minZStep = max(0.4, pitch * 0.4)`).
+   - `flushUpdates` unions queued cutters in chunks of `BATCH_SIZE = 16` before subtracting from the patch Manifold and streaming updated vertex/index buffers back to `app/anim-2d.js`.
+4. **Post-Thread Consistency & Shared Cutter Mesh**:
+   - Non-thread tools entering an already-active patch (e.g., post-thread chamfers or deburring) subtract their Manifold solid from the patch.
+   - `buildToolManifold` is shared with `work/anim-3d.js` so indexed/3D animation renders revolved toothed thread mills directly.
+5. **UI / Worker Lifecycle Notes**:
+   - `app/init-ui.js` only calls `animate_clear` when leaving Animate view (`!env.isAnimate`), preventing premature disposal of `patchManager` during `animate()` startup.
+   - `app/dispatch.js` updates `renderSteps` when `data.steps !== undefined` arrives while `animating` is already active (so clicking Play during initial setup does not stall at the first frame).
+
+## Testing & Verification
+
+### Unit, G-Code & Manifold WASM Tests
+
+```bash
+node --experimental-vm-modules test/cam-thread.mjs
+```
+
+Verifies thread standards math, 8-case kinematics, pass fractions, feedrate compensation, single-point and multi-form tool paths, `G2`/`G3` vs `G1` export, `refDiam` (`minor` vs `major`), safety guards, and real `manifold-3d` WASM CSG properties (watertightness, open through-hole, undercut crest/root pitch periodicity, post-thread subtraction, external boss threading).
+
+### End-to-End Browser Suite & Loadable Workspaces
+
+```bash
+node test/cam-thread-e2e.mjs
+```
+
+Runs 14 end-to-end cases in headless Chrome against the local dev server, verifies preview/animation/G-code output and zero console/page errors, captures screenshots, and exports round-trip-verified `.kmz` workspaces into `test/thread-workspaces/` alongside `test/thread-workspaces/REPORT.md` and `results.json`.

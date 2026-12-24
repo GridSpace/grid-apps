@@ -30,6 +30,7 @@ These operations include:
     - [Drill](#drill)
     - [Trace](#trace)
     - [Pocket](#pocket)
+    - [Thread](#thread)
 - [Gcode](#gcode)
 - Laser Operations
 - Indexed Operations
@@ -132,6 +133,88 @@ for an approximation of a v-bit carve. Some use cases specific to the Pocket op 
 - Creating one pocket in a part with multiple
 - Attempting a v-carve
 - Clearing a specific area of a part
+
+### Thread
+
+<ImageCarousel base="/img/CAM/example/thread" images="thread" />
+
+The Thread operation generates helical thread-milling toolpaths on selected cylindrical holes and bosses. Internal versus external geometry is detected automatically from the selected cylinder faces.
+
+Key capabilities include:
+
+- Internal holes and external bosses with automatic orientation detection
+- Right-hand and left-hand threads with automatic climb or conventional kinematics
+- Single-point (`teeth = 1`) and multi-form (`teeth > 1`) thread mills
+- Built-in ISO Metric, UNC, and UNF thread presets plus a `custom` mode
+- Multi-pass radial stepovers (`constant area` or `equal`) and zero-depth spring passes
+- Tangential C¹ helical arc lead-in and lead-out moves
+- True 3D helical `G2`/`G3` output when arcs are enabled (with linearized `G1` fallback)
+- Local 3D undercut thread animation in Animate mode
+
+#### Selecting Cylinders
+
+- **select** — Click cylindrical hole walls or external boss walls on the model to add or toggle them for threading.
+- **match** — Automatically selects all cylinders on the model matching the diameter and internal/external orientation of already-selected cylinders. When no cylinders are selected yet, **match** selects cylinders matching the active preset diameter.
+
+#### Parameters
+
+| Parameter        | Description                                                                                                                                                                  |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tool`           | Cutter to use (defaults to a thread mill; see [Tools](./tools#thread-mills)).                                                                                                |
+| `standard`       | Thread specification: `ISO metric`, `UNC`, `UNF`, or `custom`.                                                                                                               |
+| `preset`         | Standard thread size (18 ISO metric sizes `M2x0.4`–`M24x3.0`, 14 UNC sizes `#4-40`–`1-8`, 13 UNF sizes `#4-48`–`1-12`). Shown for non-custom standards.                      |
+| `pitch`          | Axial distance between adjacent crests in workspace units. Shown in `custom` mode.                                                                                           |
+| `radial depth`   | Radial cut depth per side. Shown in `custom` mode; `0` auto-computes ISO/ASME depth (`5/8 H` internal, `17/24 H` external).                                                  |
+| `cyl diameter`   | Meaning of the modeled cylinder: `minor (tap drill)` adds thread depth outward for internal holes; `major (nominal)` cuts to the modeled diameter from the implied minor ID. |
+| `pitch offset`   | Diameter fit allowance. Positive loosens fit (larger internal / smaller external); negative tightens fit.                                                                    |
+| `hand`           | `right hand` or `left hand` thread.                                                                                                                                          |
+| `cut direction`  | `climb` or `conventional` milling. Automatically determines CW/CCW arc direction and top-down/bottom-up travel.                                                              |
+| `passes`         | Number of radial cutting passes (`1`–`50`).                                                                                                                                  |
+| `step mode`      | Radial distribution shown when `passes > 1`: `constant area` (`sqrt(i / N)` for even V-tooth chip load) or `equal` (linear `i / N`).                                         |
+| `spring passes`  | Extra zero-depth finish passes (`0`–`10`) at final diameter to reduce tool deflection taper.                                                                                 |
+| `spindle`        | Spindle speed (RPM) when spindle control is enabled on the machine.                                                                                                          |
+| `feed`           | Requested surface feedrate along the thread wall.                                                                                                                            |
+| `plunge`         | Vertical approach feedrate to the start of the helical lead-in.                                                                                                              |
+| `feed comp`      | Scales centerline feedrate for cutter radius: `(D - d) / D` (clamped `≥ 0.1`) for internal holes, `(D + d) / D` (clamped `≤ 2.5`) for external bosses.                       |
+| `allow any tool` | Overrides the thread-mill tool-type guard for custom or test toolpaths.                                                                                                      |
+| `from top`       | Reference thread top Z from the top of stock instead of the cylinder's top edge.                                                                                             |
+| `top offset`     | Axial offset from thread top Z (positive raises start, negative lowers start).                                                                                               |
+| `thread depth`   | Explicit thread depth down from top Z (`0` uses the full cylinder height).                                                                                                   |
+| `bottom clear`   | Safety clearance above a blind hole floor to prevent tool tip crashes.                                                                                                       |
+| `thru`           | Extra axial extension past the bottom of the cylinder for through-holes.                                                                                                     |
+
+#### Automatic Kinematics
+
+Assuming a standard clockwise (`M3`) spindle viewed from `+Z`, **hand** and **cut direction** automatically select arc rotation and axial travel:
+
+| Feature  | Hand       | Cut Direction | Arc Direction | Axial Travel     |
+| -------- | ---------- | ------------- | ------------- | ---------------- |
+| Internal | Right-Hand | Climb         | CCW (`G3`)    | Bottom-Up (`+Z`) |
+| Internal | Right-Hand | Conventional  | CW (`G2`)     | Top-Down (`-Z`)  |
+| Internal | Left-Hand  | Climb         | CCW (`G3`)    | Top-Down (`-Z`)  |
+| Internal | Left-Hand  | Conventional  | CW (`G2`)     | Bottom-Up (`+Z`) |
+| External | Right-Hand | Climb         | CW (`G2`)     | Top-Down (`-Z`)  |
+| External | Right-Hand | Conventional  | CCW (`G3`)    | Bottom-Up (`+Z`) |
+| External | Left-Hand  | Climb         | CW (`G2`)     | Bottom-Up (`+Z`) |
+| External | Left-Hand  | Conventional  | CCW (`G3`)    | Top-Down (`-Z`)  |
+
+#### Single-Point vs. Multi-Form Strategy
+
+- **Single-point (`teeth = 1`)** — Cuts one continuous helix across the full axial thread zone (minus short lead-in/lead-out Z ramp segments).
+- **Multi-form (`teeth > 1`)** — Cuts the full zone in a single 360° revolution advancing `1 × pitch` when `depth ≤ teeth × pitch`. For deeper threads, steps axially in integer-pitch phased zones (`max(1, teeth - 1) × pitch`) so adjacent zones stay in exact thread phase.
+
+#### Helical G-Code Output & Safety Guards
+
+When **Enable Arcs** is turned on in [Process Options → Expert](./processOpts#expert), the Thread operation outputs true 3D helical `G2`/`G3` arcs split into segments of `≤ 90°` with incremental `I`/`J` center offsets and simultaneous `Z` motion. When arcs are disabled, it falls back to linearized `G1` moves. Helical arcs are compatible with **Origin Top** and **Invert X** / **Invert Y** mirroring (automatically flipping `G2` ↔ `G3` when a single XY axis is inverted).
+
+Built-in safety checks alert and skip invalid cylinders when:
+
+- The selected tool is not a `threadmill` (unless `allow any tool` is enabled)
+- The tool cutting diameter does not fit inside the hole or implied minor diameter (with clearance margin)
+- A multi-form cutter's fixed `pitch` differs from the operation pitch by more than `0.01 mm`
+- The resulting axial thread height is too shallow for the pitch
+
+If the thread depth exceeds the cutter's `flute len`, Kiri:Moto emits a non-blocking reach warning and still generates the toolpath.
 
 ### Gcode
 
