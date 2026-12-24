@@ -79,6 +79,11 @@ export function menu() {
     toolTaperAngle:      newInput('angle', { convert: toFloat }),
     toolTaperTip:        newInput('tip', { convert: toFloat }),
     // toolTaperAngle:     $('tool-tangle'),
+    _____:               newGroup(LANG.td_thrd),
+    toolNeckDiam:        newInput(LANG.td_neck, { convert: toFloat }),
+    toolThreadAngle:     newInput(LANG.td_tang, { convert: toFloat }),
+    toolThreadTeeth:     newInput(LANG.td_tcnt, { convert: toInt }),
+    toolThreadPitch:     newInput(LANG.td_tpit, { convert: toFloat }),
 
     toolsSave:          $('tools-save'),
     toolsClose:         $('tools-close'),

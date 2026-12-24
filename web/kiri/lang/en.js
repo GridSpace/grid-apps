@@ -115,6 +115,11 @@ self.lang['en-us'] = {
     td_shft:        "shaft",        // endmill shaft specs
     td_flut:        "flute",        // endmill flute specs
     td_tapr:        "taper",        // endmill taper specs
+    td_thrd:        "thread",       // threadmill cutter specs
+    td_neck:        "neck diam",
+    td_tang:        "angle",
+    td_tcnt:        "teeth",
+    td_tpit:        "pitch",
 
     // DEVICE dialog groups
     dv_gr_dev:      "device",

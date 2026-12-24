@@ -31,9 +31,60 @@ function renderTools() {
     });
 }
 
+/**
+ * Toggle taper vs threadmill parameter groups in the tool editor dialog so
+ * only relevant geometry fields are shown for the selected cutter type.
+ */
+function updateToolFieldVisibility(toolType) {
+    const { ui } = api;
+    const isThreadMill = toolType === 'threadmill';
+    const isTaper = toolType === 'tapermill' || toolType === 'taperball';
+
+    // Hide/show individual input rows and their immediately preceding group header.
+    const showGroup = (inputs, visible) => {
+        if (!inputs.length) return;
+        const display = visible ? '' : 'none';
+        const firstRow = inputs[0]?.parentNode;
+        if (firstRow?.previousElementSibling?.classList?.contains('set-header')) {
+            firstRow.previousElementSibling.style.display = display;
+        }
+        for (const input of inputs) {
+            if (input?.parentNode) {
+                input.parentNode.style.display = display;
+            }
+        }
+    };
+
+    showGroup([ui.toolTaperAngle, ui.toolTaperTip], isTaper);
+    showGroup([ui.toolNeckDiam, ui.toolThreadAngle, ui.toolThreadTeeth, ui.toolThreadPitch], isThreadMill);
+}
+
+/**
+ * Populate sensible default threadmill dimensions when a tool is switched to
+ * or opened as type "threadmill" with missing properties.
+ */
+function ensureThreadToolDefaults(tool) {
+    if (tool.type !== 'threadmill') {
+        return;
+    }
+    if (!Number.isFinite(tool.neck_diam) || tool.neck_diam <= 0) {
+        tool.neck_diam = Number(((tool.flute_diam || 4) * 0.6).toFixed(4));
+    }
+    if (!Number.isFinite(tool.thread_angle) || tool.thread_angle <= 0) {
+        tool.thread_angle = 60;
+    }
+    if (!Number.isFinite(tool.thread_teeth) || tool.thread_teeth < 1) {
+        tool.thread_teeth = 1;
+    }
+    if (!Number.isFinite(tool.thread_pitch) || tool.thread_pitch < 0) {
+        tool.thread_pitch = 0;
+    }
+}
+
 function selectTool(tool) {
     const { ui } = api;
     selectedTool = tool;
+    ensureThreadToolDefaults(selectedTool);
 
     api.util.rec2ui({
         toolName: selectedTool.name,
@@ -46,6 +97,10 @@ function selectTool(tool) {
         toolFluteLen: selectedTool.flute_len,
         toolTaperAngle: selectedTool.taper_angle,
         toolTaperTip: selectedTool.taper_tip,
+        toolNeckDiam: selectedTool.neck_diam ?? 0,
+        toolThreadAngle: selectedTool.thread_angle ?? 60,
+        toolThreadTeeth: selectedTool.thread_teeth ?? 1,
+        toolThreadPitch: selectedTool.thread_pitch ?? 0,
     },{
         toolName: ui.toolName,
         toolType: ui.toolType,
@@ -57,6 +112,10 @@ function selectTool(tool) {
         toolFluteLen: ui.toolFluteLen,
         toolTaperAngle: ui.toolTaperAngle,
         toolTaperTip: ui.toolTaperTip,
+        toolNeckDiam: ui.toolNeckDiam,
+        toolThreadAngle: ui.toolThreadAngle,
+        toolThreadTeeth: ui.toolThreadTeeth,
+        toolThreadPitch: ui.toolThreadPitch,
     });
 
     if (tool.type === 'tapermill' || tool.type === 'taperball') {
@@ -70,11 +129,13 @@ function selectTool(tool) {
         ui.toolTaperAngle.value = selectedTool.taper_angle = 0;
     }
 
+    updateToolFieldVisibility(selectedTool.type);
     renderTool(tool);
 }
 
 export function updateTool(ev) {
     const { ui } = api;
+    const prevType = selectedTool.type;
 
     let changed = {
         toolName: selectedTool.name,
@@ -87,6 +148,10 @@ export function updateTool(ev) {
         toolFluteLen: selectedTool.flute_len,
         toolTaperAngle: selectedTool.taper_angle,
         toolTaperTip: selectedTool.taper_tip,
+        toolNeckDiam: selectedTool.neck_diam ?? 0,
+        toolThreadAngle: selectedTool.thread_angle ?? 60,
+        toolThreadTeeth: selectedTool.thread_teeth ?? 1,
+        toolThreadPitch: selectedTool.thread_pitch ?? 0,
     };
 
     api.util.ui2rec(changed,{
@@ -100,6 +165,10 @@ export function updateTool(ev) {
         toolFluteLen: ui.toolFluteLen,
         toolTaperAngle: ui.toolTaperAngle,
         toolTaperTip: ui.toolTaperTip,
+        toolNeckDiam: ui.toolNeckDiam,
+        toolThreadAngle: ui.toolThreadAngle,
+        toolThreadTeeth: ui.toolThreadTeeth,
+        toolThreadPitch: ui.toolThreadPitch,
     });
 
     selectedTool.name = changed.toolName;
@@ -112,6 +181,19 @@ export function updateTool(ev) {
     selectedTool.flute_len = changed.toolFluteLen;
     selectedTool.taper_angle = changed.toolTaperAngle;
     selectedTool.taper_tip = changed.toolTaperTip;
+    selectedTool.neck_diam = changed.toolNeckDiam;
+    selectedTool.thread_angle = changed.toolThreadAngle;
+    selectedTool.thread_teeth = Math.max(1, Math.round(changed.toolThreadTeeth || 1));
+    selectedTool.thread_pitch = Math.max(0, changed.toolThreadPitch || 0);
+
+    // Populate threadmill defaults immediately when switching cutter type.
+    if (selectedTool.type === 'threadmill' && prevType !== 'threadmill') {
+        ensureThreadToolDefaults(selectedTool);
+        ui.toolNeckDiam.value = selectedTool.neck_diam;
+        ui.toolThreadAngle.value = selectedTool.thread_angle;
+        ui.toolThreadTeeth.value = selectedTool.thread_teeth;
+        ui.toolThreadPitch.value = selectedTool.thread_pitch;
+    }
 
     if (selectedTool.type === 'tapermill' || selectedTool.type === 'taperball') {
         const rad = (selectedTool.flute_diam - selectedTool.taper_tip) / 2;
@@ -133,6 +215,7 @@ export function updateTool(ev) {
         ui.toolTaperAngle.value = selectedTool.taper_angle = 0;
     }
 
+    updateToolFieldVisibility(selectedTool.type);
     renderTools();
     setToolChanged(true);
     renderTool(selectedTool);
@@ -167,8 +250,50 @@ function renderTool(tool) {
         let max = { w: dim.w - pad * 2, h: dim.h - pad * 2 };
         let off = { x: pad, y: pad };
 
-        // Create Tool instance and generate profile
-        const toolInst = new Tool(settings(), tool.id);
+        // Build Tool instance from the live edited tool object so unsaved edits
+        // immediately update the preview silhouette.
+        const toolInst = new Tool({ tools: [tool], controller: settings().controller }, tool.id);
+
+        // Render threadmills as mirrored SVG polygons showing actual V-teeth, neck, and shank.
+        if (toolInst.isThreadMill()) {
+            const profile = toolInst.generateThreadProfile2D();
+            const fluteTopZ = Math.max(toolInst.fluteLength(), toolInst.threadCuttingLength() + 0.25);
+            const maxRadius = Math.max(...profile.map(pt => pt[0]), 0.1);
+            const maxZ = Math.max(...profile.map(pt => pt[1]), 0.1);
+            const scale = Math.min(max.h / maxZ, max.w / (maxRadius * 2));
+            const centerX = dim.w / 2;
+            const mapPoint = (radius, z) => `${(centerX + radius * scale).toFixed(2)},${(dim.h - off.y - z * scale).toFixed(2)}`;
+
+            // Split outer silhouette at fluteTopZ so cutting flute/neck and shank get distinct shades.
+            const fluteRight = [];
+            const shankRight = [];
+            for (const [radius, z] of profile) {
+                if (radius === 0 && (z === 0 || z === maxZ)) continue;
+                if (z <= fluteTopZ + 1e-4) {
+                    fluteRight.push([radius, z]);
+                }
+                if (z >= fluteTopZ - 1e-4) {
+                    shankRight.push([radius, z]);
+                }
+            }
+
+            const buildMirroredPolygon = (sidePoints) => {
+                const right = sidePoints.map(([r, z]) => mapPoint(r, z));
+                const left = sidePoints.slice().reverse().map(([r, z]) => mapPoint(-r, z));
+                return right.concat(left).join(' ');
+            };
+
+            const parts = [];
+            if (fluteRight.length >= 2) {
+                parts.push({ polygon: { points: buildMirroredPolygon(fluteRight), fill: '#999999' } });
+            }
+            if (shankRight.length >= 2) {
+                parts.push({ polygon: { points: buildMirroredPolygon(shankRight), fill: '#666666' } });
+            }
+            svg.innerHTML = otag(parts);
+            return;
+        }
+
         const resolution = (toolInst.maxDiameter() / toolInst.unitScale()) / 100;
         toolInst.generateProfile(resolution);
 
