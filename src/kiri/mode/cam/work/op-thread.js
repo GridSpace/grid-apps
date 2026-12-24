@@ -118,8 +118,9 @@ export function sampleHelicalArc({
 }
 
 /**
- * Build one complete thread pass (approach point, tangential helical lead-in,
- * <= 90° helical cut segments, and tangential helical lead-out).
+ * Build one complete thread pass (approach point, <= 90° tangential helical
+ * lead-in segments, <= 90° helical cut segments, and <= 90° tangential helical
+ * lead-out segments).
  *
  * Tangency derivation for startAngle = 0 (cutting helix starts at (cx + pathRadius, cy)):
  *   - Internal: lead-in semicircle center = (cx + pathRadius/2, cy), radius = pathRadius/2,
@@ -182,7 +183,93 @@ export function buildThreadPassSegments({
 
     const segments = [];
 
-    // 1. Tangential helical lead-in semicircle (180°).
+    // Split any helical arc (including 180° lead-in/lead-out semicircles) into
+    // <= 90° quadrant chunks so every emitted G2/G3 stays controller-compatible.
+    const appendSplitArcSegments = ({
+        kind,
+        arcCenterX,
+        arcCenterY,
+        radius,
+        arcStartAngle,
+        arcEndAngle,
+        segZStart,
+        segZEnd,
+        arcClockwise,
+        isHelix,
+        isLead,
+        exactStartPoint,
+        exactEndPoint
+    }) => {
+        const signedSweep = arcEndAngle - arcStartAngle;
+        const chunkCount = Math.max(1, Math.ceil(Math.abs(signedSweep) / MAX_ARC_SWEEP));
+        let currentAngle = arcStartAngle;
+        let currentZ = segZStart;
+
+        for (let i = 1; i <= chunkCount; i++) {
+            const frac = i / chunkCount;
+            const nextAngle = i === chunkCount ? arcEndAngle : arcStartAngle + signedSweep * frac;
+            const nextZ = i === chunkCount ? segZEnd : segZStart + (segZEnd - segZStart) * frac;
+            const segStart = i === 1
+                ? exactStartPoint.clone()
+                : newPoint(
+                    arcCenterX + Math.cos(currentAngle) * radius,
+                    arcCenterY + Math.sin(currentAngle) * radius,
+                    currentZ
+                );
+            const segEnd = i === chunkCount
+                ? exactEndPoint.clone()
+                : newPoint(
+                    arcCenterX + Math.cos(nextAngle) * radius,
+                    arcCenterY + Math.sin(nextAngle) * radius,
+                    nextZ
+                );
+
+            segments.push({
+                kind,
+                start: segStart,
+                end: segEnd,
+                center: { x: arcCenterX, y: arcCenterY },
+                radius,
+                clockwise: arcClockwise,
+                startAngle: currentAngle,
+                endAngle: nextAngle,
+                pitch,
+                points: sampleHelicalArc({
+                    centerX: arcCenterX,
+                    centerY: arcCenterY,
+                    radius,
+                    startAngle: currentAngle,
+                    endAngle: nextAngle,
+                    zStart: currentZ,
+                    zEnd: nextZ
+                }),
+                thread: {
+                    featureId,
+                    isHelix,
+                    isLead,
+                    interior,
+                    cx: centerX,
+                    cy: centerY,
+                    pathRadius,
+                    cutRadius,
+                    targetRadius,
+                    wallRadius,
+                    startAngle: currentAngle,
+                    endAngle: nextAngle,
+                    zStart: currentZ,
+                    zEnd: nextZ,
+                    pitch,
+                    clockwise: arcClockwise,
+                    bottomUp
+                }
+            });
+
+            currentAngle = nextAngle;
+            currentZ = nextZ;
+        }
+    };
+
+    // 1. Tangential helical lead-in semicircle (180° split into two 90° arcs).
     const leadInClockwise = interior ? clockwise : !clockwise;
     const leadInDirSign = leadInClockwise ? -1 : 1;
     const leadInMidRadius = interior ? pathRadius / 2 : (pathRadius + clearRadius) / 2;
@@ -191,106 +278,40 @@ export function buildThreadPassSegments({
     const leadInCenterY = centerY + sinStart * leadInMidRadius;
     const leadInStartAngle = interior ? startAngle + Math.PI : startAngle;
     const leadInEndAngle = leadInStartAngle + leadInDirSign * Math.PI;
-    segments.push({
+    appendSplitArcSegments({
         kind: 'lead-in',
-        start: approach.clone(),
-        end: helixStartPoint.clone(),
-        center: { x: leadInCenterX, y: leadInCenterY },
+        arcCenterX: leadInCenterX,
+        arcCenterY: leadInCenterY,
         radius: leadInRadius,
-        clockwise: leadInClockwise,
-        startAngle: leadInStartAngle,
-        endAngle: leadInEndAngle,
-        pitch,
-        points: sampleHelicalArc({
-            centerX: leadInCenterX,
-            centerY: leadInCenterY,
-            radius: leadInRadius,
-            startAngle: leadInStartAngle,
-            endAngle: leadInEndAngle,
-            zStart: zApproach,
-            zEnd: zHelixStart
-        }),
-        thread: {
-            featureId,
-            isHelix: false,
-            isLead: true,
-            interior,
-            cx: centerX,
-            cy: centerY,
-            pathRadius,
-            cutRadius,
-            targetRadius,
-            wallRadius,
-            startAngle: leadInStartAngle,
-            endAngle: leadInEndAngle,
-            zStart: zApproach,
-            zEnd: zHelixStart,
-            pitch,
-            clockwise: leadInClockwise,
-            bottomUp
-        }
+        arcStartAngle: leadInStartAngle,
+        arcEndAngle: leadInEndAngle,
+        segZStart: zApproach,
+        segZEnd: zHelixStart,
+        arcClockwise: leadInClockwise,
+        isHelix: false,
+        isLead: true,
+        exactStartPoint: approach,
+        exactEndPoint: helixStartPoint
     });
 
     // 2. Cutting helix split into <= 90° arc segments.
-    const chunkCount = Math.max(1, Math.ceil(totalSweep / MAX_ARC_SWEEP));
-    let currentAngle = startAngle;
-    let currentZ = zHelixStart;
-    for (let i = 1; i <= chunkCount; i++) {
-        const frac = i / chunkCount;
-        const nextAngle = i === chunkCount ? endAngle : startAngle + directionSign * totalSweep * frac;
-        const nextZ = i === chunkCount ? zHelixEnd : zHelixStart + (zHelixEnd - zHelixStart) * frac;
-        const segStart = i === 1
-            ? helixStartPoint.clone()
-            : newPoint(centerX + Math.cos(currentAngle) * pathRadius, centerY + Math.sin(currentAngle) * pathRadius, currentZ);
-        const segEnd = i === chunkCount
-            ? helixEndPoint.clone()
-            : newPoint(centerX + Math.cos(nextAngle) * pathRadius, centerY + Math.sin(nextAngle) * pathRadius, nextZ);
+    appendSplitArcSegments({
+        kind: 'helix',
+        arcCenterX: centerX,
+        arcCenterY: centerY,
+        radius: pathRadius,
+        arcStartAngle: startAngle,
+        arcEndAngle: endAngle,
+        segZStart: zHelixStart,
+        segZEnd: zHelixEnd,
+        arcClockwise: clockwise,
+        isHelix: true,
+        isLead: false,
+        exactStartPoint: helixStartPoint,
+        exactEndPoint: helixEndPoint
+    });
 
-        segments.push({
-            kind: 'helix',
-            start: segStart,
-            end: segEnd,
-            center: { x: centerX, y: centerY },
-            radius: pathRadius,
-            clockwise,
-            startAngle: currentAngle,
-            endAngle: nextAngle,
-            pitch,
-            points: sampleHelicalArc({
-                centerX,
-                centerY,
-                radius: pathRadius,
-                startAngle: currentAngle,
-                endAngle: nextAngle,
-                zStart: currentZ,
-                zEnd: nextZ
-            }),
-            thread: {
-                featureId,
-                isHelix: true,
-                isLead: false,
-                interior,
-                cx: centerX,
-                cy: centerY,
-                pathRadius,
-                cutRadius,
-                targetRadius,
-                wallRadius,
-                startAngle: currentAngle,
-                endAngle: nextAngle,
-                zStart: currentZ,
-                zEnd: nextZ,
-                pitch,
-                clockwise,
-                bottomUp
-            }
-        });
-
-        currentAngle = nextAngle;
-        currentZ = nextZ;
-    }
-
-    // 3. Tangential helical lead-out semicircle (180° mirror at endAngle).
+    // 3. Tangential helical lead-out semicircle (180° mirror at endAngle, split into two 90° arcs).
     const leadOutClockwise = interior ? clockwise : !clockwise;
     const leadOutDirSign = leadOutClockwise ? -1 : 1;
     const leadOutMidRadius = interior ? pathRadius / 2 : (pathRadius + clearRadius) / 2;
@@ -299,44 +320,20 @@ export function buildThreadPassSegments({
     const leadOutCenterY = centerY + sinEnd * leadOutMidRadius;
     const leadOutStartAngle = interior ? endAngle : endAngle + Math.PI;
     const leadOutEndAngle = leadOutStartAngle + leadOutDirSign * Math.PI;
-    segments.push({
+    appendSplitArcSegments({
         kind: 'lead-out',
-        start: helixEndPoint.clone(),
-        end: exitPoint.clone(),
-        center: { x: leadOutCenterX, y: leadOutCenterY },
+        arcCenterX: leadOutCenterX,
+        arcCenterY: leadOutCenterY,
         radius: leadOutRadius,
-        clockwise: leadOutClockwise,
-        startAngle: leadOutStartAngle,
-        endAngle: leadOutEndAngle,
-        pitch,
-        points: sampleHelicalArc({
-            centerX: leadOutCenterX,
-            centerY: leadOutCenterY,
-            radius: leadOutRadius,
-            startAngle: leadOutStartAngle,
-            endAngle: leadOutEndAngle,
-            zStart: zHelixEnd,
-            zEnd: zExit
-        }),
-        thread: {
-            featureId,
-            isHelix: false,
-            isLead: true,
-            interior,
-            cx: centerX,
-            cy: centerY,
-            pathRadius,
-            cutRadius,
-            targetRadius,
-            wallRadius,
-            startAngle: leadOutStartAngle,
-            endAngle: leadOutEndAngle,
-            zStart: zHelixEnd,
-            zEnd: zExit,
-            pitch,
-            clockwise: leadOutClockwise,
-            bottomUp
-        }
+        arcStartAngle: leadOutStartAngle,
+        arcEndAngle: leadOutEndAngle,
+        segZStart: zHelixEnd,
+        segZEnd: zExit,
+        arcClockwise: leadOutClockwise,
+        isHelix: false,
+        isLead: true,
+        exactStartPoint: helixEndPoint,
+        exactEndPoint: exitPoint
     });
 
     return { approach, segments, exitPoint };
@@ -347,32 +344,38 @@ export function buildThreadPassSegments({
  *
  * - Single-point (`teeth === 1`): one continuous zone across [zFloor, zCeiling].
  * - Multi-form (`teeth > 1`):
+ *     - Tool zero (z = 0) is always at the bottom tooth, so teeth span upward
+ *       across [z, z + teeth * pitch] regardless of cutting direction.
  *     - If `totalHeight <= teeth * pitch`, one full 360° turn advances by `pitch`.
  *     - If deeper, steps axially by an integer number of pitches
- *       `Math.max(1, teeth - 1) * pitch` so adjacent zones stay in exact phase.
+ *       `Math.max(1, teeth - 1) * pitch` so adjacent zones stay in exact phase
+ *       while covering the full [zFloor, zCeiling] range without cutting air above zCeiling.
  *
  * @param {object} params
+ * @param {number} [params.dzLead] - Optional C¹-matched axial lead-in/lead-out height
  * @returns {Array<{ zApproach: number, zHelixStart: number, zHelixEnd: number, zExit: number }>}
  */
-export function computeAxialZones({ zFloor, zCeiling, pitch, teeth, bottomUp }) {
+export function computeAxialZones({ zFloor, zCeiling, pitch, teeth, bottomUp, dzLead }) {
     const span = zCeiling - zFloor;
     const zSign = bottomUp ? 1 : -1;
+    const defaultDzLead = Math.min(pitch / 4, Math.max(0.02, span / 4));
+    const requestedDzLead = (Number.isFinite(dzLead) && dzLead > 0) ? dzLead : defaultDzLead;
     const zones = [];
 
     if (teeth <= 1) {
-        const dzLead = Math.min(pitch / 4, span / 4);
+        const leadZ = Math.min(requestedDzLead, span / 4);
         if (bottomUp) {
             zones.push({
                 zApproach: zFloor,
-                zHelixStart: zFloor + dzLead,
-                zHelixEnd: zCeiling - dzLead,
+                zHelixStart: zFloor + leadZ,
+                zHelixEnd: zCeiling - leadZ,
                 zExit: zCeiling
             });
         } else {
             zones.push({
                 zApproach: zCeiling,
-                zHelixStart: zCeiling - dzLead,
-                zHelixEnd: zFloor + dzLead,
+                zHelixStart: zCeiling - leadZ,
+                zHelixEnd: zFloor + leadZ,
                 zExit: zFloor
             });
         }
@@ -381,35 +384,42 @@ export function computeAxialZones({ zFloor, zCeiling, pitch, teeth, bottomUp }) 
 
     // Multi-form cutters always advance by exactly one pitch per 360° cutting turn.
     const bandLength = teeth * pitch;
-    const dzLead = Math.min(pitch / 8, Math.max(0.02, span / 8));
+    const leadZ = Math.min(requestedDzLead, Math.max(0.02, pitch / 2));
     const zoneBases = [];
 
     if (span <= bandLength + 1e-4) {
         // One revolution spans the entire thread depth; keep bottom tip >= zFloor.
-        zoneBases.push(zFloor + (bottomUp ? dzLead : pitch + dzLead));
+        zoneBases.push(zFloor + (bottomUp ? leadZ : pitch + leadZ));
     } else {
         const stepPitches = Math.max(1, teeth - 1);
         const stepZ = stepPitches * pitch;
         if (bottomUp) {
-            for (let z = zFloor + dzLead; z + pitch <= zCeiling + 1e-4; z += stepZ) {
+            for (let z = zFloor + leadZ; z + pitch <= zCeiling + 1e-4; z += stepZ) {
                 zoneBases.push(z);
                 if (z + bandLength >= zCeiling - 1e-4) break;
             }
         } else {
-            for (let z = zCeiling - dzLead; z - pitch >= zFloor - 1e-4; z -= stepZ) {
+            // Anchor lowest top-down zone so its exit touches zFloor while remaining in exact
+            // integer-pitch phase, then step upward so Zone 0's top tooth engages zCeiling
+            // without cutting air above it.
+            const zMinStart = zFloor + pitch + leadZ;
+            const targetTopStart = zCeiling - (teeth - 1) * pitch;
+            const totalPitches = Math.max(0, Math.ceil((targetTopStart - zMinStart - 1e-4) / pitch));
+            const zTopStart = zMinStart + totalPitches * pitch;
+            for (let z = zTopStart; z > zMinStart + 1e-4; z -= stepZ) {
                 zoneBases.push(z);
-                if (z - bandLength <= zFloor + 1e-4) break;
             }
+            zoneBases.push(zMinStart);
         }
         if (!zoneBases.length) {
-            zoneBases.push(zFloor + (bottomUp ? dzLead : pitch + dzLead));
+            zoneBases.push(zFloor + (bottomUp ? leadZ : pitch + leadZ));
         }
     }
 
     for (const zHelixStart of zoneBases) {
         const zHelixEnd = zHelixStart + zSign * pitch;
-        const zApproach = Math.max(zFloor, zHelixStart - zSign * dzLead);
-        const zExit = Math.max(zFloor, zHelixEnd + zSign * dzLead);
+        const zApproach = Math.max(zFloor, zHelixStart - zSign * leadZ);
+        const zExit = Math.max(zFloor, zHelixEnd + zSign * leadZ);
         zones.push({ zApproach, zHelixStart, zHelixEnd, zExit });
     }
 
@@ -453,7 +463,15 @@ export class OpThread extends CamOp {
         const rawSelection = op.cylinders?.[widget.id] ?? [];
         const faceRoots = rawSelection.faces ? rawSelection.faces : rawSelection;
         if (!Array.isArray(faceRoots) || !faceRoots.length) {
-            warn('no cylinders selected for threading');
+            // Only warn when no widget in the entire op has selected cylinders, avoiding
+            // spurious alerts on unrelated parts in multi-widget jobs.
+            const hasAnyWidgetSelection = Object.values(op.cylinders || {}).some(entry => {
+                const faces = entry?.faces ? entry.faces : entry;
+                return Array.isArray(faces) && faces.length > 0;
+            });
+            if (!hasAnyWidgetSelection) {
+                warn('no cylinders selected for threading');
+            }
             return;
         }
 
@@ -484,6 +502,11 @@ export class OpThread extends CamOp {
             if (!Number.isFinite(pitch) || pitch <= 0) {
                 warn(`skipped cylinder ${i + 1}: thread pitch must be > 0`);
                 continue;
+            }
+
+            // Non-blocking warning if the cutter's included tooth angle does not match the thread spec.
+            if (tool.isThreadMill() && Math.abs(tool.threadAngle() - spec.angle) > 0.5) {
+                warn(`tool thread angle (${tool.threadAngle().toFixed(1)}°) mismatches thread angle (${spec.angle.toFixed(1)}°) on cylinder ${i + 1}`);
             }
 
             // Safety guard: multi-form cutters have fixed tooth spacing that must match thread pitch.
@@ -547,18 +570,60 @@ export class OpThread extends CamOp {
             const targetRadius = targetDiam / 2;
             const totalCutDepth = Math.abs(targetRadius - startRadius);
 
-            // Compute Z bounds with topOffset, explicit threadDepth, bottomClear, and thru.
+            // Safety guard: verify the modeled cylinder diameter matches the selected preset.
+            if (preset) {
+                const diamTolerance = Math.max(0.5, pitch * 0.75);
+                if (interior) {
+                    if (op.refDiam === 'major') {
+                        if (Math.abs(wallDiam - preset.major) > diamTolerance) {
+                            warn(`skipped internal hole Ø${wallDiam.toFixed(2)} mm: does not match ${preset.name} major Ø${preset.major.toFixed(2)} mm`);
+                            continue;
+                        }
+                    } else {
+                        const minExpected = Math.min(preset.tapDrill, preset.minorInternal);
+                        const maxExpected = Math.max(preset.tapDrill, preset.minorInternal);
+                        if (wallDiam < minExpected - diamTolerance || wallDiam > maxExpected + diamTolerance) {
+                            warn(`skipped internal hole Ø${wallDiam.toFixed(2)} mm: does not match ${preset.name} tap-drill Ø${preset.tapDrill.toFixed(2)} mm`);
+                            continue;
+                        }
+                    }
+                } else if (Math.abs(wallDiam - preset.major) > diamTolerance) {
+                    warn(`skipped external boss Ø${wallDiam.toFixed(2)} mm: does not match ${preset.name} major Ø${preset.major.toFixed(2)} mm`);
+                    continue;
+                }
+            }
+
+            // Safety guard: radial engagement must fit within the cutter's tooth-to-neck clearance
+            // so the non-cutting neck does not rub or crash into the crest of the thread.
+            if (tool.isThreadMill()) {
+                const maxRadialToothDepth = toolRadius - tool.neckDiameter() / 2;
+                if (totalCutDepth > maxRadialToothDepth + CLEARANCE_MARGIN) {
+                    warn(`skipped cylinder ${i + 1}: radial cut depth (${totalCutDepth.toFixed(3)} mm) exceeds tool tooth-to-neck clearance (${maxRadialToothDepth.toFixed(3)} mm)`);
+                    continue;
+                }
+            }
+
+            // Compute Z bounds with topOffset, explicit threadDepth, bottomClear, thru,
+            // global state.zTop (including indexed mode), and global state.zBottom clamp.
             const topOffset = Number(op.topOffset || 0);
             const explicitDepth = Number(op.threadDepth || 0);
             const bottomClear = Math.max(0, Number(op.bottomClear ?? 0));
             const thru = Math.max(0, Number(op.thru || 0));
+            const effectiveBottomClear = thru > 0 ? 0 : bottomClear;
+            const rawFloor = zmin + effectiveBottomClear - thru;
+            const clampedBaseFloor = (Number.isFinite(state.zBottom) && state.zBottom > 0)
+                ? Math.max(rawFloor, state.zBottom)
+                : rawFloor;
+            const effectiveZTop = Number.isFinite(state.zTop)
+                ? state.zTop
+                : (state.isIndexed ? stock.z / 2 : stock.z);
 
-            const zCeiling = (op.fromTop ? stock.z : zmax) + topOffset;
+            const zCeiling = (op.fromTop ? effectiveZTop : zmax) + topOffset;
             let zFloor;
             if (explicitDepth > 0) {
-                zFloor = Math.max(zmin + bottomClear - thru, zCeiling - explicitDepth);
+                zFloor = Math.max(clampedBaseFloor, zCeiling - explicitDepth);
             } else {
-                zFloor = zmin + bottomClear - thru;
+                zFloor = clampedBaseFloor;
             }
 
             if (zCeiling - zFloor < pitch * 0.25) {
@@ -578,20 +643,46 @@ export class OpThread extends CamOp {
                 direction: op.direction || 'climb'
             });
 
-            const zones = computeAxialZones({
-                zFloor,
-                zCeiling,
-                pitch,
-                teeth: toothCount,
-                bottomUp
-            });
-
             // External clearance places the inner cutter edge at least max(pitch, 1 mm) outside the boss OD.
             const clearRadius = wallRadius + toolRadius + Math.max(pitch, 1.0);
+            const zSign = bottomUp ? 1 : -1;
+            const indexedAngle = (state.isIndexed && Number.isFinite(state.axisIndex))
+                ? -state.axisIndex
+                : undefined;
+
+            // Match each lead-in/lead-out semicircle's 3D helix slope to the cutting helix slope:
+            //   leadSlope = dzLead / (PI * leadRadius) == helixSlope = pitch / (2 * PI * pathRadius)
+            //   => dzLead = (leadRadius / (2 * pathRadius)) * pitch
+            const computeLeadZ = (pathRadius) => {
+                const leadRadius = interior ? pathRadius / 2 : (clearRadius - pathRadius) / 2;
+                return (leadRadius / (2 * pathRadius)) * pitch;
+            };
+
+            // Precompute final-pass centerline radius to anchor multi-form zone bounds so
+            // no pass has its matched lead-out clipped at zFloor.
+            const finalCutRadius = interior
+                ? startRadius + totalCutDepth
+                : startRadius - totalCutDepth;
+            const finalPathRadius = interior
+                ? finalCutRadius - toolRadius
+                : finalCutRadius + toolRadius;
+            const finalPassDzLead = finalPathRadius > 0.01 ? computeLeadZ(finalPathRadius) : pitch / 4;
+
+            const baseZones = toothCount > 1
+                ? computeAxialZones({
+                    zFloor,
+                    zCeiling,
+                    pitch,
+                    teeth: toothCount,
+                    bottomUp,
+                    dzLead: finalPassDzLead
+                })
+                : [null];
+
             const featureId = `${widget.id}:${faceId}`;
             const jobPasses = [];
 
-            for (const zone of zones) {
+            for (const zone of baseZones) {
                 for (let pIndex = 0; pIndex < passFractions.length; pIndex++) {
                     const frac = passFractions[pIndex];
                     const cutRadius = interior
@@ -606,6 +697,29 @@ export class OpThread extends CamOp {
                         continue;
                     }
 
+                    const passDzLead = computeLeadZ(pathRadius);
+                    let passZone;
+                    if (toothCount <= 1) {
+                        passZone = computeAxialZones({
+                            zFloor,
+                            zCeiling,
+                            pitch,
+                            teeth: toothCount,
+                            bottomUp,
+                            dzLead: passDzLead
+                        })[0];
+                    } else {
+                        // Keep multi-form zHelixStart/zHelixEnd phase-locked across passes while
+                        // matching each pass's exact C¹ lead-in/lead-out axial height.
+                        const clampedPassDzLead = Math.min(passDzLead, Math.max(0.02, pitch / 2));
+                        passZone = {
+                            zApproach: Math.max(zFloor, zone.zHelixStart - zSign * clampedPassDzLead),
+                            zHelixStart: zone.zHelixStart,
+                            zHelixEnd: zone.zHelixEnd,
+                            zExit: Math.max(zFloor, zone.zHelixEnd + zSign * clampedPassDzLead)
+                        };
+                    }
+
                     const passData = buildThreadPassSegments({
                         featureId,
                         centerX: center.x,
@@ -617,14 +731,28 @@ export class OpThread extends CamOp {
                         pathRadius,
                         clearRadius,
                         pitch,
-                        zApproach: zone.zApproach,
-                        zHelixStart: zone.zHelixStart,
-                        zHelixEnd: zone.zHelixEnd,
-                        zExit: zone.zExit,
+                        zApproach: passZone.zApproach,
+                        zHelixStart: passZone.zHelixStart,
+                        zHelixEnd: passZone.zHelixEnd,
+                        zExit: passZone.zExit,
                         clockwise,
                         bottomUp,
                         startAngle: 0
                     });
+
+                    // Propagate 4th-axis rotary angle onto every emitted thread point when indexed.
+                    if (indexedAngle !== undefined) {
+                        passData.approach.setA(indexedAngle);
+                        passData.exitPoint.setA(indexedAngle);
+                        for (const seg of passData.segments) {
+                            seg.start.setA(indexedAngle);
+                            seg.end.setA(indexedAngle);
+                            for (const pt of seg.points) {
+                                pt.setA(indexedAngle);
+                            }
+                        }
+                    }
+
                     jobPasses.push(passData);
 
                     // Build linearized polygon for Slice view display.
@@ -660,7 +788,7 @@ export class OpThread extends CamOp {
         slice.camLines = previewPolys;
         slice
             .output()
-            .setLayer('Thread', { face: color, line: color })
+            .setLayer(state.layername || 'Thread', { face: color, line: color })
             .addPolys(slice.camLines);
 
         addSlices(slice);
@@ -677,9 +805,17 @@ export class OpThread extends CamOp {
             setTool,
             zSafe
         } = ops;
-        const { op } = this;
+        const { op, state } = this;
+        // Bail out before setting tool or clearing travel bounds when no cylinders passed validation.
+        if (!this.threadJobs.length) {
+            return;
+        }
         const baseFeed = op.feed || 400;
         const plungeRate = op.rate || Math.min(baseFeed, 200);
+        // Convert work-space zSafe into widget coordinates so camOut does not add wmz twice.
+        const safeRetractZ = typeof ops.toWidgetCoords === 'function'
+            ? ops.toWidgetCoords(newPoint(0, 0, zSafe)).z
+            : zSafe;
 
         setTool(op.tool, baseFeed, plungeRate);
         clearTravelBounds();
@@ -717,20 +853,32 @@ export class OpThread extends CamOp {
                 const pass = job.passes[pIndex];
                 const approach = pass.approach;
 
-                // Safe up-and-over rapid move to the start of each cylinder/pass approach.
-                if (pIndex === 0) {
+                // External bosses always retract up-and-over to zSafe between passes so rapid
+                // XY moves never cross or crash through the boss wall. Internal holes stay on
+                // the clear centerline and feed vertically at plungeRate using controlled G1.
+                if (pIndex === 0 || !job.interior) {
+                    if (pIndex > 0) {
+                        newLayer();
+                        // Retract vertically to safe Z along the clearance axis first so
+                        // prepare.js's short-move "over before descend" rule never rapids
+                        // horizontally across the boss below its top face.
+                        camOut(currentPoint.clone().setZ(Math.max(safeRetractZ, currentPoint.z)), 0, {
+                            feed: baseFeed
+                        });
+                        newLayer();
+                    }
                     setNextIsMove(true);
+                    camOut(approach.clone(), 0, {
+                        feed: plungeRate,
+                        helical: false
+                    });
                 } else {
                     newLayer();
-                    setNextIsMove(false);
+                    camOut(approach.clone(), 1, {
+                        feed: plungeRate,
+                        helical: false
+                    });
                 }
-
-                // Move vertically along hole center (internal) or clearance radius (external)
-                // before initiating the tangential helical lead-in.
-                camOut(approach.clone(), pIndex === 0 ? 0 : 1, {
-                    feed: plungeRate,
-                    helical: false
-                });
 
                 // Emit lead-in, <= 90° helical cut segments, and lead-out.
                 for (const seg of pass.segments) {
@@ -771,7 +919,7 @@ export class OpThread extends CamOp {
 
             // Retract straight up along the safe centerline / clearance axis before moving on.
             newLayer();
-            camOut(currentPoint.clone().setZ(Math.max(zSafe, currentPoint.z)), 0, {
+            camOut(currentPoint.clone().setZ(Math.max(safeRetractZ, currentPoint.z)), 0, {
                 feed: baseFeed
             });
             doneCount++;

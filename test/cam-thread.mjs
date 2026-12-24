@@ -123,7 +123,7 @@ console.log('1) Testing threads.js standards & kinematics...');
     assertClose(m6.pitch, 1.0, 'M6 pitch');
     assertClose(m6.tapDrill, 5.0, 'M6 tap drill');
     assertClose(m6.minorInternal, 6.0 - 2 * 0.5412659, 'M6 internal minor', 1e-3);
-    assertClose(m6.minorExternal, 6.0 - 2 * 0.6134347, 'M6 external minor', 1e-3);
+    assertClose(m6.minorExternal, 6.0 - 2 * 0.6495191, 'M6 external minor (3/4*H for P/8-flat cutter)', 1e-3);
 
     const uncQuarter = threads.getThreadPreset('unc', '1/4-20');
     assert.ok(uncQuarter, '1/4-20 UNC preset exists');
@@ -423,8 +423,8 @@ async function runThreadPipeline(op, cylinders, { arcEnabled = true, invertX = f
     assert.equal(job.bottomUp, false, 'external RH climb is top-down');
 
     // Verify external lead-in is opposite winding (CCW G3) to CW G2 cutting helix.
-    const leadIn = job.passes[0].segments[0];
-    const helix0 = job.passes[0].segments[1];
+    const leadIn = job.passes[0].segments.find(s => s.kind === 'lead-in');
+    const helix0 = job.passes[0].segments.find(s => s.kind === 'helix');
     assert.equal(leadIn.clockwise, false, 'external lead-in must be CCW for CW helix tangency');
     assert.equal(helix0.clockwise, true);
     // Verify approach clears the boss OD + tool radius.

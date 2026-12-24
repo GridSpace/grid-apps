@@ -11,7 +11,7 @@
  * For a 60-degree thread profile:
  *   H = (sqrt(3) / 2) * pitch ≈ 0.8660254 * pitch
  *   Internal thread radial engagement (5/8 * H) ≈ 0.5412659 * pitch
- *   External thread radial engagement (17/24 * H) ≈ 0.6134347 * pitch
+ *   External thread radial engagement for universal P/8-flat cutters (3/4 * H) ≈ 0.6495191 * pitch
  */
 
 const MILLIMETERS_PER_INCH = 25.4;
@@ -36,9 +36,11 @@ export function computeTriangleHeight(pitch, angleDegrees = 60) {
 
 /**
  * Compute the nominal radial thread depth from crest to root.
- * Uses ISO 68-1 / ASME B1.1 proportions:
+ * Uses ISO 68-1 / ASME B1.1 proportions adjusted for universal P/8-flat cutters:
  *   - internal: 5/8 * H (flat crest truncated by H/4 on minor, H/8 on major)
- *   - external: 17/24 * H (rounded root clearance below pitch line)
+ *   - external: 3/4 * H (ensures a P/8-truncated universal threadmill tooth cuts
+ *     the exact ISO 68-1 / ASME B1.1 pitch diameter d2 = major - 2 * (3/8) * H,
+ *     giving groove width P/8 + 2 * (3/8 * H) * tan(30°) = 0.5 * P)
  *
  * @param {number} pitch - Thread pitch in mm
  * @param {number} angleDegrees - Included thread angle in degrees (default 60)
@@ -47,7 +49,7 @@ export function computeTriangleHeight(pitch, angleDegrees = 60) {
  */
 export function computeThreadRadialDepth(pitch, angleDegrees = 60, interior = true) {
     const triangleHeight = computeTriangleHeight(pitch, angleDegrees);
-    return interior ? triangleHeight * (5 / 8) : triangleHeight * (17 / 24);
+    return interior ? triangleHeight * (5 / 8) : triangleHeight * (3 / 4);
 }
 
 /**

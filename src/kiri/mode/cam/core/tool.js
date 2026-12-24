@@ -234,9 +234,10 @@ class Tool {
         // Start outer silhouette on the bottom face at the tooth root radius.
         pushUnique(rootRadius, 0);
 
-        // Emit each V-tooth crest spanning [i * pitch, (i + 1) * pitch], centered at (i + 0.5) * pitch.
+        // Emit each V-tooth crest spanning [i * pitch, (i + 1) * pitch], centered at i * pitch + crestOffset.
+        const crestOffset = this.threadCrestOffset(pitch);
         for (let i = 0; i < toothCount; i++) {
-            const crestCenterZ = (i + 0.5) * pitch;
+            const crestCenterZ = i * pitch + crestOffset;
             const crestLowZ = crestCenterZ - crestFlat / 2;
             const crestHighZ = crestCenterZ + crestFlat / 2;
             const flankBottomZ = crestLowZ - flankZ;

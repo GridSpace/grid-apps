@@ -168,10 +168,10 @@ export function buildHelicalCutterSegment(Instance, tool, segment, pitch, stockZ
             outerRadii[k] = pathRadius + strip[k][0];
         }
     } else {
-        const outerWall = pathRadius + neckRadius * 0.5;
+        // Cover the full outer swept envelope (flute teeth, neck, and shank) outside the boss.
         for (let k = 0; k < levelCount; k++) {
             innerRadii[k] = Math.max(0.02, pathRadius - strip[k][0]);
-            outerRadii[k] = outerWall;
+            outerRadii[k] = pathRadius + strip[k][0];
         }
     }
 
@@ -551,7 +551,20 @@ export class ThreadPatchManager {
         this._writePatchBuffers(patch);
 
         if (send) {
-            send.data({ mesh_index_update: { id: 0, ind: gridInd } });
+            // Send only the compact cutout rectangle descriptor (~40 bytes) rather than
+            // cloning the entire heightmap gridInd buffer on every patch activation.
+            send.data({
+                mesh_index_update: {
+                    id: 0,
+                    cutout: {
+                        gx0: patch.gx0,
+                        gx1: patch.gx1,
+                        gy0: patch.gy0,
+                        gy1: patch.gy1,
+                        gridY: this.gridY
+                    }
+                }
+            });
             send.data({
                 mesh_add: {
                     id: patch.id,
@@ -641,20 +654,36 @@ export class ThreadPatchManager {
         if (!patch.active) {
             return;
         }
-        if (zBot > this.stock.z + 0.05) {
+        // Convert world Z coordinates into patch-local stock Z [0, stock.z] before bounds checks.
+        const localZBot = zBot - this.center.z;
+        const localZTop = zTop - this.center.z;
+        if (localZBot > this.stock.z + 0.05) {
             return;
         }
         const fluteRad = Math.max(0.05, tool.fluteDiameter() / 2);
+        const shaftRad = Math.max(fluteRad, tool.shaftDiameter() / 2 || fluteRad);
         const fluteLen = tool.fluteLength() || 15;
-        const clampedTop = Math.min(this.stock.z + 1.0, Math.max(zTop, zBot) + fluteLen);
-        const height = Math.max(0.05, clampedTop - zBot);
-        const cyl = this.Instance.Manifold.cylinder(height, fluteRad, fluteRad, 20, false)
-            .translate(
-                worldX - this.center.x,
-                worldY - this.center.y,
-                zBot - this.center.z
-            );
-        patch.pendingCutters.push(cyl);
+        const clampedTop = Math.min(this.stock.z + 1.0, Math.max(localZTop, localZBot) + fluteLen);
+        const height = Math.max(0.05, clampedTop - localZBot);
+        const localX = worldX - this.center.x;
+        const localY = worldY - this.center.y;
+        const fluteCyl = this.Instance.Manifold.cylinder(height, fluteRad, fluteRad, 20, false)
+            .translate(localX, localY, localZBot);
+
+        // Include the larger shank cylinder above fluteLen so short-flute shaft collisions
+        // are faithfully reflected in the simulation solid.
+        const shaftStartZ = localZBot + fluteLen;
+        if (shaftRad > fluteRad + 1e-4 && clampedTop > shaftStartZ + 1e-4) {
+            const shaftHeight = clampedTop - shaftStartZ;
+            const shaftCyl = this.Instance.Manifold.cylinder(shaftHeight, shaftRad, shaftRad, 20, false)
+                .translate(localX, localY, shaftStartZ);
+            const combined = this.Instance.Manifold.union([fluteCyl, shaftCyl]);
+            fluteCyl.delete();
+            shaftCyl.delete();
+            patch.pendingCutters.push(combined);
+        } else {
+            patch.pendingCutters.push(fluteCyl);
+        }
         patch.dirty = true;
     }
 
@@ -704,11 +733,16 @@ export class ThreadPatchManager {
 
             this._writePatchBuffers(patch);
             if (send) {
+                // Without SharedArrayBuffer, postMessage structured-clones buffers, so resend
+                // pos/ind on every flush instead of only when buffers reallocate.
+                const hasSab = typeof SharedArrayBuffer !== 'undefined';
+                const isSharedVert = hasSab && patch.vbuf?.buffer instanceof SharedArrayBuffer;
+                const isSharedInd = hasSab && patch.ibuf?.buffer instanceof SharedArrayBuffer;
                 send.data({
                     mesh_update: {
                         id: patch.id,
-                        ind: patch.newbuf ? patch.ibuf : undefined,
-                        pos: patch.newbuf ? patch.vbuf : undefined,
+                        ind: (patch.newbuf || !isSharedInd) ? patch.ibuf : undefined,
+                        pos: (patch.newbuf || !isSharedVert) ? patch.vbuf : undefined,
                         ilen: patch.ilen,
                         plen: patch.plen
                     }

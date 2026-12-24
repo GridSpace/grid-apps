@@ -17,6 +17,7 @@
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,6 +37,32 @@ const SERVER_URL = `http://127.0.0.1:${SERVER_PORT}/kiri/?mode:CAM`;
 
 // Optional CLI filter: node test/cam-thread-e2e.mjs 02-internal-blind-m6
 const caseFilter = process.argv.slice(2);
+
+/**
+ * Locate a Chrome/Chromium executable across platforms, honoring environment
+ * variable overrides before checking standard installation paths.
+ */
+function resolveChromeExecutable() {
+    const envOverride = process.env.CHROME_PATH || process.env.CHROME_BIN || process.env.PUPPETEER_EXECUTABLE_PATH;
+    if (envOverride) {
+        return envOverride;
+    }
+    const candidates = [
+        '/usr/bin/google-chrome-stable',
+        '/usr/bin/google-chrome',
+        '/usr/bin/chromium',
+        '/usr/bin/chromium-browser',
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+        'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'
+    ];
+    for (const candidate of candidates) {
+        if (existsSync(candidate)) {
+            return candidate;
+        }
+    }
+    throw new Error('Could not find Chrome/Chromium executable; set CHROME_PATH or CHROME_BIN');
+}
 
 /** Sleep helper in milliseconds. */
 function delay(ms) {
@@ -831,7 +858,7 @@ async function main() {
         await waitForHttp(SERVER_URL);
 
         console.log(`Starting headless Chrome on CDP port ${CDP_PORT}...`);
-        chromeProc = spawn('/usr/bin/google-chrome-stable', [
+        chromeProc = spawn(resolveChromeExecutable(), [
             '--headless=new',
             '--no-sandbox',
             '--disable-dev-shm-usage',
@@ -1100,10 +1127,10 @@ async function main() {
                     previewCamera: { x: 0, y: 0, z: 8, left: 0.65, up: 0.72, distance: 32 },
                     animCamera: { x: 0, y: 0, z: 7.5, left: 0.55, up: 0.62, distance: 18 },
                     assertFn: ({ stats }) => {
-                        // 2 passes × (1 lead-in + 4 quadrants + 1 lead-out) = 12 G3 arcs!
-                        assert.equal(stats.g3Count, 12, `expected exactly 12 G3 arcs for 2x single-turn 8T passes, got ${stats.g3Count}`);
+                        // 2 passes × (2×90° lead-in + 4×90° quadrants + 2×90° lead-out) = 16 G3 arcs!
+                        assert.equal(stats.g3Count, 16, `expected exactly 16 G3 arcs for 2x single-turn 8T passes, got ${stats.g3Count}`);
                         return [
-                            `Exactly ${stats.g3Count} G3 arcs (2 passes × [lead-in + 4×90° helix + lead-out])`,
+                            `Exactly ${stats.g3Count} G3 arcs (2 passes × [2×90° lead-in + 4×90° helix + 2×90° lead-out])`,
                             '8-tooth cutter simultaneously carves full depth in a single 360° revolution per pass'
                         ];
                     }
@@ -1126,10 +1153,10 @@ async function main() {
                     previewCamera: { x: 0, y: 0, z: 10, left: 0.65, up: 0.72, distance: 35 },
                     animCamera: { x: 0, y: 0, z: 10, left: 0.55, up: 0.62, distance: 19 },
                     assertFn: ({ stats }) => {
-                        // 11mm depth with 3T (step = 2mm) -> >= 4 zones × 6 G3 arcs = >= 24 G3 arcs!
-                        assert.ok(stats.g3Count >= 24, `expected >= 24 G3 arcs for phased 3T zones, got ${stats.g3Count}`);
+                        // 11mm depth with 3T (step = 2mm) -> >= 4 zones × 8 G3 arcs = >= 32 G3 arcs!
+                        assert.ok(stats.g3Count >= 32, `expected >= 32 G3 arcs for phased 3T zones, got ${stats.g3Count}`);
                         return [
-                            `${stats.g3Count} G3 arcs (${Math.round(stats.g3Count / 6)} phased axial zones stepped by 2.0 mm)`,
+                            `${stats.g3Count} G3 arcs (${Math.round(stats.g3Count / 8)} phased axial zones stepped by 2.0 mm)`,
                             'Integer-pitch phasing keeps thread flanks aligned across zone transitions'
                         ];
                     }
@@ -1471,11 +1498,7 @@ async function main() {
                     ],
                     previewCamera: { x: 0, y: 0, z: 4, left: 0.65, up: 0.72, distance: 46 },
                     animCamera: { x: 0, y: 0, z: 6, left: 0.65, up: 0.72, distance: 42 },
-                    assertFn: async ({ stats, cdp: innerCdp }) => {
-                        await innerCdp.evaluate(`(() => {
-                            window.kiri_api.conf.get().controller.manifold = true;
-                            window.kiri_api.conf.get().controller.animesh = '200';
-                        })()`);
+                    assertFn: async ({ stats }) => {
                         assert.ok(stats.g3Count >= 8, `expected >= 8 G3 arcs in indexed mode, got ${stats.g3Count}`);
                         return [
                             `${stats.g3Count} G3 helical arcs generated in 4th-axis indexed mode`,

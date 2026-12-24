@@ -16,6 +16,9 @@ let patchManager = null;
 let manifoldInstance = null;
 let activeToolPitch = 0;
 let queuedHelixKeys = new Set();
+// Monotonic session token used to cancel in-flight async animate_setup calls
+// if animate_cleanup or a newer animate_setup runs while awaiting CSG.ready.
+let setupGeneration = 0;
 
 function lookupTool(toolRef) {
     const id = getToolID(toolRef);
@@ -26,6 +29,7 @@ export function init(worker) {
     const { dispatch } = worker;
 
     dispatch.animate_setup = async function(data, send) {
+        const myGeneration = ++setupGeneration;
         const { print } = worker.current;
         settings = data.fromPrint && print?.settings ? print.settings : data.settings;
 
@@ -83,6 +87,11 @@ export function init(worker) {
         });
         if (needsThreadPatches) {
             manifoldInstance = await CSG.ready;
+            // Abort cleanly if animate_cleanup or a newer setup superseded this session during await.
+            if (myGeneration !== setupGeneration) {
+                send.done();
+                return;
+            }
             patchManager = new ThreadPatchManager(manifoldInstance, {
                 gridX,
                 gridY,
@@ -115,6 +124,7 @@ export function init(worker) {
     };
 
     dispatch.animate_cleanup = function(data, send) {
+        setupGeneration++;
         if (animating) {
             animateClear = true;
         }
@@ -280,8 +290,9 @@ function renderPath(send) {
         if (patchManager && tool?.isThreadMill() && threadMeta?.isHelix) {
             const pitch = threadMeta.pitch || activeToolPitch || tool.effectiveThreadPitch();
             // Deduplicate so linearized samples (both emit=-1 arc samples and G1 fallback)
-            // queue each swept helical arc chunk once instead of redundantly per sub-point.
-            const helixKey = `${threadMeta.featureId}:${threadMeta.pathRadius.toFixed(4)}:${threadMeta.startAngle.toFixed(4)}:${threadMeta.endAngle.toFixed(4)}:${threadMeta.zStart.toFixed(4)}`;
+            // queue each swept helical arc chunk once instead of redundantly per sub-point,
+            // while including tool ID, pitch, and zEnd so distinct ops never collide.
+            const helixKey = `${threadMeta.featureId}:${tool.getID()}:${pitch.toFixed(4)}:${threadMeta.pathRadius.toFixed(4)}:${threadMeta.startAngle.toFixed(4)}:${threadMeta.endAngle.toFixed(4)}:${threadMeta.zStart.toFixed(4)}:${threadMeta.zEnd.toFixed(4)}`;
             if (!queuedHelixKeys.has(helixKey)) {
                 queuedHelixKeys.add(helixKey);
                 const hits = patchManager.findPatchesNear(threadMeta.cx, threadMeta.cy, threadMeta.pathRadius + tool.fluteDiameter() / 2);
@@ -314,7 +325,8 @@ function renderPath(send) {
         if (patchManager && tool?.isThreadMill() && !threadMeta?.isHelix && Math.hypot(dx, dy) < 1e-4) {
             const zLow = Math.min(lp.z, np.z);
             const zHigh = Math.max(lp.z, np.z);
-            if (zLow <= stock.z + 0.05) {
+            // Compare stock-local Z (world Z minus center.z) against stock height.
+            if (zLow - center.z <= stock.z + 0.05) {
                 const hits = patchManager.findPatchesNear(np.x, np.y, tool.fluteDiameter() / 2);
                 for (const patch of hits) {
                     patchManager.activatePatch(patch, grid, gridInd, send);
@@ -370,8 +382,8 @@ function renderMoves(id, moves, send, seed = 0, threadMeta = null) {
         }
         tool.pos = pos;
         if (patchManager && tool.isThreadMill()) {
-            // Skip air moves above the top of stock to avoid unnecessary Manifold unions.
-            if (pos.z <= stock.z + 0.05) {
+            // Skip air moves above the top of stock (in stock-local Z) to avoid unnecessary Manifold unions.
+            if (pos.z - center.z <= stock.z + 0.05) {
                 const pitch = threadMeta?.pitch || activeToolPitch || tool.effectiveThreadPitch();
                 const hits = patchManager.findPatchesNear(pos.x, pos.y, tool.fluteDiameter() / 2);
                 for (const patch of hits) {

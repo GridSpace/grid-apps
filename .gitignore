@@ -18,6 +18,7 @@ src/ext/jszip-esm.js
 src/ext/quickjs.js
 src/ext/three.js
 src/void/solver
+test/thread-workspaces/
 tmp
 tmp_*/
 web/boot/bundle*

@@ -164,7 +164,7 @@ Key capabilities include:
 | `standard`       | Thread specification: `ISO metric`, `UNC`, `UNF`, or `custom`.                                                                                                               |
 | `preset`         | Standard thread size (18 ISO metric sizes `M2x0.4`–`M24x3.0`, 14 UNC sizes `#4-40`–`1-8`, 13 UNF sizes `#4-48`–`1-12`). Shown for non-custom standards.                      |
 | `pitch`          | Axial distance between adjacent crests in workspace units. Shown in `custom` mode.                                                                                           |
-| `radial depth`   | Radial cut depth per side. Shown in `custom` mode; `0` auto-computes ISO/ASME depth (`5/8 H` internal, `17/24 H` external).                                                  |
+| `radial depth`   | Radial cut depth per side. Shown in `custom` mode; `0` auto-computes ISO/ASME depth (`5/8 H` internal, `3/4 H` external for universal `P/8`-flat cutters).                                                  |
 | `cyl diameter`   | Meaning of the modeled cylinder: `minor (tap drill)` adds thread depth outward for internal holes; `major (nominal)` cuts to the modeled diameter from the implied minor ID. |
 | `pitch offset`   | Diameter fit allowance. Positive loosens fit (larger internal / smaller external); negative tightens fit.                                                                    |
 | `hand`           | `right hand` or `left hand` thread.                                                                                                                                          |
@@ -210,11 +210,13 @@ When **Enable Arcs** is turned on in [Process Options → Expert](./processOpts#
 Built-in safety checks alert and skip invalid cylinders when:
 
 - The selected tool is not a `threadmill` (unless `allow any tool` is enabled)
+- The modeled hole or boss diameter deviates from the selected preset beyond tolerance
 - The tool cutting diameter does not fit inside the hole or implied minor diameter (with clearance margin)
+- The radial cut depth exceeds the cutter's tooth-to-neck clearance (with clearance margin)
 - A multi-form cutter's fixed `pitch` differs from the operation pitch by more than `0.01 mm`
 - The resulting axial thread height is too shallow for the pitch
 
-If the thread depth exceeds the cutter's `flute len`, Kiri:Moto emits a non-blocking reach warning and still generates the toolpath.
+If the thread depth exceeds the cutter's `flute len`, or if the cutter's included thread angle differs from the thread specification by more than `0.5°`, Kiri:Moto emits a non-blocking warning and still generates the toolpath.
 
 ### Gcode
 

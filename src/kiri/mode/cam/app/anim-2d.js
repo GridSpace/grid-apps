@@ -181,7 +181,11 @@ function meshPatchUpdate(update) {
     geo.setIndex(new THREE.BufferAttribute(mesh.ind.subarray(0, ilen), 1));
     geo.attributes.position.needsUpdate = true;
     geo.index.needsUpdate = true;
-    geo.computeVertexNormals();
+    // Flat-shaded materials derive per-face normals in the fragment shader, so skipping
+    // vertex normal recomputation avoids redundant CPU work on every patch frame.
+    if (!mesh.material?.flatShading) {
+        geo.computeVertexNormals();
+    }
     space.update();
 }
 
@@ -285,9 +289,26 @@ function checkMeshCommands(data) {
         }
     }
     if (data.mesh_index_update) {
-        const { id, ind } = data.mesh_index_update;
+        const { id, ind, cutout } = data.mesh_index_update;
         const mesh = meshes[id];
-        if (mesh && ind) {
+        if (mesh && cutout && mesh.geometry?.index?.array) {
+            // Apply incremental heightmap cutout rectangle in-place without cloning gridInd.
+            const targetInd = mesh.geometry.index.array;
+            const quadsY = cutout.gridY - 1;
+            for (let gx = cutout.gx0 + 1; gx <= cutout.gx1; gx++) {
+                for (let gy = cutout.gy0 + 1; gy <= cutout.gy1; gy++) {
+                    const base = ((gx - 1) * quadsY + (gy - 1)) * 6;
+                    targetInd[base] = 0;
+                    targetInd[base + 1] = 0;
+                    targetInd[base + 2] = 0;
+                    targetInd[base + 3] = 0;
+                    targetInd[base + 4] = 0;
+                    targetInd[base + 5] = 0;
+                }
+            }
+            mesh.geometry.index.needsUpdate = true;
+            space.update();
+        } else if (mesh && ind) {
             mesh.geometry.setIndex(new THREE.BufferAttribute(ind, 1));
             mesh.geometry.index.needsUpdate = true;
             space.update();

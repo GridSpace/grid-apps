@@ -30,6 +30,7 @@ let nextMeshID = 1,
     renderSpeed = 0,
     indexCount = 0,
     updates = 0,
+    activeToolPitch = 0,
     maxR;
 
 export function init(worker) {
@@ -47,6 +48,7 @@ export function init(worker) {
         tools = settings.tools;
         stock = settings.stock;
         tool = null;
+        activeToolPitch = 0;
         last = null;
         animating = false;
         animateClear = false;
@@ -100,6 +102,7 @@ function clonePathRecord(rec) {
         ...rec,
         point: clonePoint(rec.point),
         center: clonePoint(rec.center),
+        thread: rec.thread ? { ...rec.thread } : rec.thread,
         arcPoints: rec.arcPoints?.map(clonePoint)
     } : rec;
 }
@@ -151,10 +154,19 @@ function renderPath(send) {
     pathIndex++;
 
     const nextToolID = getToolID(next.tool);
+    const nextPitch = next.thread?.pitch || 0;
+    const toolChanged = hasToolID(nextToolID) && (!tool || tool.getID() !== nextToolID);
+    const pitchChanged = Boolean(
+        hasToolID(nextToolID) &&
+        tool?.isThreadMill() &&
+        tool.getID() === nextToolID &&
+        nextPitch > 0 &&
+        Math.abs(nextPitch - activeToolPitch) > 1e-4
+    );
 
-    if (hasToolID(nextToolID) && (!tool || tool.getID() !== nextToolID)) {
-        // on real tool change, go to safe Z first
-        if (tool && last.point) {
+    if (toolChanged || pitchChanged) {
+        // on real tool change, go to safe Z first (skip retract when only updating tooth pitch)
+        if (toolChanged && tool && last?.point) {
             let pos = last.point = {
                 x: last.point.x,
                 y: last.point.y,
@@ -163,7 +175,7 @@ function renderPath(send) {
             toolMove(pos);
             send.data(toolUpdateMsg);
         }
-        toolUpdate(nextToolID, send);
+        toolUpdate(nextToolID, send, nextPitch);
     }
 
     const id = toolID;
@@ -295,11 +307,20 @@ function toolMove(pos) {
 }
 
 // delete old tool mesh, generate tool mesh, send to client
-function toolUpdate(toolid, send) {
+function toolUpdate(toolid, send, pitchOverride = 0) {
     if (tool) {
         send.data({ mesh_del: toolID });
     }
+    if (toolMesh?.mesh) {
+        toolMesh.mesh.delete();
+        toolMesh.mesh = null;
+    }
+    if (toolMesh?.root) {
+        toolMesh.root.delete();
+        toolMesh.root = null;
+    }
     tool = new Tool(settings, toolid);
+    activeToolPitch = pitchOverride || 0;
     const Instance = CSG.Instance();
     const slen = tool.shaftLength() || 15;
     const srad = tool.shaftDiameter() / 2;
@@ -329,7 +350,7 @@ function toolUpdate(toolid, send) {
     } else if (tool.isThreadMill()) {
         // buildToolManifold produces a cutter with bottom tip at z = 0; align it to
         // anim-3d's tool tip reference (-stockZ / 2) matching the endmill branch below.
-        const rawTool = buildToolManifold(Instance, tool, 0, 24);
+        const rawTool = buildToolManifold(Instance, tool, pitchOverride, 24);
         mesh = rawTool.translate(0, 0, -stockZ / 2);
         rawTool.delete();
         const raw = mesh.getMesh();

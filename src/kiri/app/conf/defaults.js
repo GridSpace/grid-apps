@@ -187,6 +187,39 @@ function normalize(settings) {
     fill_cull_many(settings.sproc.LASER, defaults.laser.p);
     fill_cull_once(settings.controller, template.controller);
 
+    // Migrate legacy user tool libraries that predate threadmill tools so default
+    // camThreadTool always resolves to an actual threadmill cutter rather than
+    // silently falling back to an endmill.
+    if (Array.isArray(settings.tools)) {
+        if (!settings.tools.some(tool => tool?.type === 'threadmill')) {
+            const usedIds = new Set(settings.tools.map(tool => tool?.id));
+            const usedNumbers = new Set(settings.tools.map(tool => tool?.number));
+            let nextNumber = Math.max(0, ...settings.tools.map(tool => Number(tool?.number) || 0)) + 1;
+            let nextFallbackId = Math.max(1000, ...settings.tools.map(tool => Number(tool?.id) || 0)) + 1;
+            for (const templateTool of template.tools.filter(tool => tool?.type === 'threadmill')) {
+                const clonedTool = clone(templateTool);
+                if (usedIds.has(clonedTool.id)) {
+                    while (usedIds.has(nextFallbackId)) nextFallbackId++;
+                    clonedTool.id = nextFallbackId;
+                }
+                if (usedNumbers.has(clonedTool.number)) {
+                    while (usedNumbers.has(nextNumber)) nextNumber++;
+                    clonedTool.number = nextNumber;
+                }
+                usedIds.add(clonedTool.id);
+                usedNumbers.add(clonedTool.number);
+                settings.tools.push(clonedTool);
+            }
+        }
+        const firstThreadMill = settings.tools.find(tool => tool?.type === 'threadmill');
+        if (firstThreadMill && settings.process && 'camThreadTool' in settings.process) {
+            const hasValidThreadTool = settings.tools.some(tool => tool?.id === settings.process.camThreadTool);
+            if (!hasValidThreadTool) {
+                settings.process.camThreadTool = firstThreadMill.id;
+            }
+        }
+    }
+
     return settings;
 }
 
