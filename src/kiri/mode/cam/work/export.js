@@ -39,7 +39,7 @@ export function cam_export(print, online) {
         maxZd = spro.camFastFeedZ,
         maxXYd = spro.camFastFeed,
         decimals = base.config.gcode_decimals || 3,
-        pos = { x: null, y: null, z: null, a: undefined, f: null, t: null, emit: null },
+        pos = { x: null, y: null, z: null, a: undefined, f: null, fg0: false, t: null, emit: null },
         line,
         cidx,
         mode,
@@ -305,7 +305,9 @@ export function cam_export(print, online) {
             zMaxFeed = zDown && maxZd ? maxZd * dist / Math.abs(dz) : undefined,
             maxf = zDown && zMaxFeed ? Math.min(maxXYd || zMaxFeed, zMaxFeed) : maxXYd || speed,
             feed = Math.min(speed || maxf, maxf),
-            newFeed = feed && feed !== pos.f;
+            // some controllers (Smoothieware, Carvera) keep separate G0 and G1 speeds,
+            // so a speed last given on a rapid has to be repeated for the next cut
+            newFeed = feed && (feed !== pos.f || (gv !== 0 && pos.fg0));
 
         // catch NaN in debugging
         // if (nl.length === 0 || nl[0] === undefined)
@@ -342,6 +344,7 @@ export function cam_export(print, online) {
         }
         if (newFeed) {
             pos.f = feed;
+            pos.fg0 = gv === 0;
             nl.append(space).append(axis.F).append(add0(consts.feed = feed * factor, true));
         }
         if (arc) {
