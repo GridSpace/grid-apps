@@ -7,13 +7,14 @@ import { JSZip } from '../ext/jszip-esm.js';
 
 let { BufferAttribute, Matrix4 } = THREE;
 
+// millimeters per model unit
 let scaleMap = {
-    "inch": (1 / 25.4),
-    "foot": (1 / 304.8),
+    "inch": 25.4,
+    "foot": 304.8,
     "micron": (1 / 1000),
     "meter": 1000,
     "millimeter": 1,
-    "centimeter": (1 / 10)
+    "centimeter": 10
 };
 
 export function query(node, path, fn) {
@@ -38,14 +39,15 @@ export function query(node, path, fn) {
     }
 }
 
-function transform(def, mesh) {
+/** mesh is already in millimeters, the translation in def is in model units */
+function transform(def, mesh, scale = 1) {
     let pos = new BufferAttribute(mesh.toFloat32(), 3);
     let mat = def.split(' ').map(v => parseFloat(v));
     mat = [
         ...mat.slice(0,3), 0,
         ...mat.slice(3,6), 0,
         ...mat.slice(6,9), 0,
-        ...mat.slice(9,12), 1
+        ...mat.slice(9,12).map(v => v * scale), 1
     ];
     pos.applyMatrix4(new Matrix4().fromArray(mat));
     return pos.array;
@@ -122,7 +124,7 @@ function loadModel(doc) {
             }
         });
 
-        return resolve({ objects, items });
+        return resolve({ objects, items, scale });
 
         // create object mesh from components
         for (let object of Object.values(objects)) {
@@ -167,7 +169,7 @@ function extractItems(records) {
 
     // create object mesh from components
     for (let model of models) {
-        let { objects } = model;
+        let { objects, scale } = model;
         for (let object of Object.values(objects)) {
             let { mesh, components } = object;
             if (mesh) {
@@ -185,7 +187,7 @@ function extractItems(records) {
                 if (!ref) {
                     console.log({ missing_ref: oid, objects, components });
                 } else if (xform) {
-                    mesh.appendAll(transform(xform, ref.mesh));
+                    mesh.appendAll(transform(xform, ref.mesh, scale));
                 } else {
                     mesh.appendAll(ref.mesh);
                 }
@@ -195,13 +197,13 @@ function extractItems(records) {
 
     // create export items from object references
     for (let model of models) {
-        let { items, objects } = model;
+        let { items, objects, scale } = model;
         for (let item of items || []) {
             let { oid, xform } = item;
             let { name, mesh } = objects[oid];
             item.name = name;
             if (xform) {
-                item.faces = transform(xform, mesh);
+                item.faces = transform(xform, mesh, scale);
             } else {
                 item.faces = mesh;
             }
@@ -350,8 +352,8 @@ export function parseAsync(data) {
         for (let [key, value] of Object.entries(zip.files)) {
             if (key.endsWith(".model")) {
                 let xml = await value.async("string");
-                let { objects, items } = await loadModel(new DOMParser().parseFromString(xml, "text/xml"));
-                models[key] = { objects, items };
+                let { objects, items, scale } = await loadModel(new DOMParser().parseFromString(xml, "text/xml"));
+                models[key] = { objects, items, scale };
             }
         }
         resolve(extractItems(models));
