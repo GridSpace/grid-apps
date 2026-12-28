@@ -2,7 +2,38 @@
 
 import { $ } from '../../../moto/webui.js';
 import { api } from '../api.js';
+import { conf } from './defaults.js';
 import { settings as set_ctrl } from './manager.js';
+
+/**
+ * Process fields tied to the active part/workspace rather than machine,
+ * tool, or material preferences. Reset to mode defaults on File -> New.
+ */
+const WORKSPACE_RESET_KEYS = {
+    CAM: [
+        'ops',
+        'op2',
+        'camOriginOffX',
+        'camOriginOffY',
+        'camOriginOffZ',
+        'camZTop',
+        'camZBottom',
+        'camZOffset',
+        'camZAnchor',
+        'camStockX',
+        'camStockY',
+        'camStockZ',
+        'camStockOffset',
+        'camStockIndexed',
+    ],
+    FDM: [
+        'ranges',
+    ],
+    WEDM: [
+        'ctOriginOffX',
+        'ctOriginOffY',
+    ],
+};
 
 function export_device(exp, name) {
     name = (name || "device")
@@ -58,13 +89,64 @@ function export_profile() {
     });
 }
 
+/**
+ * Reset part/workspace-specific process fields and transient workspace maps
+ * back to the current mode's defaults while preserving machine, tool, speed,
+ * origin-top/center, and application preference settings.
+ */
+function reset_workspace_settings() {
+    const currentSettings = set_ctrl.get();
+    const activeProcess = set_ctrl.proc();
+    const activeMode = set_ctrl.mode();
+    const resetKeys = WORKSPACE_RESET_KEYS[activeMode] || [];
+    const modeDefaults = conf.defaults[activeMode?.toLowerCase()]?.p;
+
+    if (activeProcess && modeDefaults) {
+        for (const fieldKey of resetKeys) {
+            if (!Object.prototype.hasOwnProperty.call(modeDefaults, fieldKey)) {
+                continue;
+            }
+            const defaultValue = modeDefaults[fieldKey];
+            if (Array.isArray(defaultValue)) {
+                // Clear existing arrays in place to preserve any references held elsewhere.
+                if (Array.isArray(activeProcess[fieldKey])) {
+                    activeProcess[fieldKey].length = 0;
+                } else {
+                    activeProcess[fieldKey] = [];
+                }
+            } else if (defaultValue && typeof defaultValue === 'object') {
+                activeProcess[fieldKey] = Object.clone ? Object.clone(defaultValue) : structuredClone(defaultValue);
+            } else {
+                activeProcess[fieldKey] = defaultValue;
+            }
+        }
+    }
+
+    // Clear transient per-workspace widget and synthesis metadata maps.
+    if (currentSettings) {
+        currentSettings.widget = {};
+        currentSettings.synth = {};
+    }
+}
+
 function new_workspace() {
     api.uc.confirm("Clear Workspace?", {ok:true, cancel: false}).then(value => {
         if (value === true) {
-            let proc = set_ctrl.proc();
-            proc.ops && (proc.ops.length = 0);
-            proc.op2 && (proc.op2.length = 0);
+            // Cancel active hover/selection tools before resetting settings so no
+            // in-progress interaction mutates process state mid-reset.
+            api.event.emit('key.esc');
+            reset_workspace_settings();
+            // Sync bound DOM inputs and conditional field visibility (e.g. camZAnchor /
+            // camStockIndexGrid when camStockIndexed resets) before platform.clear()
+            // recalculates bounds/stock/origin and persists settings.
+            api.conf.update_fields(set_ctrl.proc());
+            api.uc.refresh();
+            // Clear all widgets, return to arrange view, refresh bounds/stock/origin,
+            // and persist the clean workspace state (emitting settings.saved).
             api.platform.clear();
+            // Hide floating selection panels if open.
+            $('panel-rotate')?.classList.add('hide');
+            $('panel-scale')?.classList.add('hide');
         }
     });
 }
