@@ -320,7 +320,7 @@ class Print {
                         break;
                     default:
                         if (v === undefined) v = '';
-                        eva.push(`let ${k} = "${v.replace(/\"/g,"\\\"")}";`);
+                        eva.push(`let ${k} = ${JSON.stringify(String(v))};`);
                         break;
                 }
             }

@@ -4,7 +4,9 @@ import { $ } from '../../../../moto/webui.js';
 import { api } from '../../../app/api.js';
 import { animate as anim_2d, animate_clear as anim_2d_clear } from './anim-2d.js';
 import { animate2 as anim_3d, animate_clear2 as anim_3d_clear } from './anim-3d.js';
-import { createPopOps } from './cl-ops.js';
+import { createPopOps, refreshActivePopOp } from './cl-ops.js';
+import { initVars, refreshVarStates, varsRender } from './cl-vars.js';
+import { evalOpNumeric, getPrecedingToolId, validateOp } from '../core/vars.js';
 import { helicalOn, helicalDone } from './cl-helical.js';
 import { holeSelOn, selectHolesDone, clearHolesRec } from './cl-hole.js';
 import { load } from '../../../../load/file.js';
@@ -108,11 +110,12 @@ function updateIndex() {
             break;
         }
         if (op.type === 'index' && !op.disabled) {
+            const degrees = evalOpNumeric(op, 'degrees', env.current, 0);
             if (op.absolute) {
-                index = op.degrees
+                index = degrees;
             } else {
                 let numloop = op._numloop ?? 1;
-                index += (op.degrees * numloop);
+                index += (degrees * numloop);
             }
         }
     }
@@ -316,11 +319,13 @@ export function opRender() {
 
         // Loop operation label and styling
         if (isLoop) {
-            label = `loop ${rec.repeat || 2}x`;
+            const repeat = evalOpNumeric(rec, 'repeat', env.current, 2);
+            const count = evalOpNumeric(rec, 'count', env.current, 1);
+            label = `loop ${repeat || 2}x`;
             clazz.push('loop');
-            title = ` title="loop: repeat next ${rec.count || 1} operation(s) ${rec.repeat || 2} time(s)"`;
-            inloop = rec.count;
-            numloop = rec.repeat;
+            title = ` title="loop: repeat next ${count || 1} operation(s) ${repeat || 2} time(s)"`;
+            inloop = count;
+            numloop = repeat;
         } else if (inloop && !clock) {
             clazz.push('in-loop');
             rec._numloop = numloop;
@@ -384,8 +389,9 @@ export function opRender() {
         let popped = false;
         let poprec = env.popOp[rec.type];
         if (type === 'index' && indexing && !rec.disabled) {
+            const degrees = evalOpNumeric(rec, 'degrees', env.current, 0);
             let numloop = rec._numloop ?? 1;
-            index = rec.absolute ? rec.degrees : index + (rec.degrees * numloop);
+            index = rec.absolute ? degrees : index + (degrees * numloop);
         }
         el.rec = rec;
         el.unpop = () => {
@@ -566,7 +572,41 @@ export function opRender() {
         WIDGETS.setAxisIndex(env.isPreview || !env.isIndexed ? 0 : -index);
     }
     env.currentIndex = env.isIndexed && !env.isPreview ? index * DEG2RAD : 0;
+    refreshOpStatuses();
     updateStock();
+}
+
+/**
+ * Re-evaluate validation status indicators (`.op-error` / `.op-warn` + tooltips)
+ * on every rendered operation button in `#oplist`.
+ */
+export function refreshOpStatuses() {
+    const listEl = $('oplist');
+    const ops = env.current?.process?.ops;
+    if (!listEl || !Array.isArray(ops)) {
+        return;
+    }
+    const items = listEl.querySelectorAll(':scope > div');
+    items.forEach((el) => {
+        const rec = el.rec;
+        if (!rec || rec.type === '|') {
+            return;
+        }
+        const opIndex = ops.indexOf(rec);
+        const prevToolId = getPrecedingToolId(ops, opIndex);
+        const result = validateOp(rec, env.current, prevToolId);
+        el.classList.toggle('op-error', !result.valid);
+        el.classList.toggle('op-warn', result.valid && result.warnings.length > 0);
+        if (!result.valid) {
+            el.title = result.errors.map(e => `${e.field}: ${e.message}`).join('\n');
+        } else if (result.warnings.length > 0) {
+            el.title = result.warnings.map(w => `${w.field}: ${w.message}`).join('\n');
+        } else if (rec.type !== 'loop') {
+            el.removeAttribute('title');
+        }
+    });
+    // Keep unused-variable warnings synchronized whenever any op field, filter, or script changes.
+    refreshVarStates();
 }
 
 export function zPlaneShow({ which, value }) {
@@ -672,6 +712,7 @@ export function init() {
         }
         // do not persist traces across page reloads
         traceClear();
+        varsRender();
         opRender();
         updateStock();
     });
@@ -722,12 +763,17 @@ export function init() {
         updateIndex();
         updateStock();
         updateAxisMode();
+        varsRender();
+        refreshActivePopOp();
         if (!env.poppedRec) {
             opRender();
+        } else {
+            refreshOpStatuses();
         }
     });
 
     api.event.on("settings.load", (settings) => {
+        varsRender();
         opRender();
         if (!env.isCamMode) return;
         validateTools(settings.tools);
@@ -1025,6 +1071,7 @@ export function init() {
         env.hover(data);
     });
 
+    initVars();
     createPopOps();
 }
 

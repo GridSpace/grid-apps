@@ -51,7 +51,11 @@ let DOC = self.document,
     /** Last clicked text element */
     lastTxt = null,
     /** Last shown popup */
-    lastPop = null;
+    lastPop = null,
+    /** Whether subsequent newInput() calls accept CAM `=...` expressions */
+    exprMode = false,
+    /** Optional live-edit callback invoked on `input` for expression-enabled inputs */
+    onExprInput = null;
 
 /**
  * UI component factory and utilities.
@@ -271,6 +275,8 @@ function restore(opt = {}) {
     lastDiv = opt.lastDiv || lastDiv;
     lastGroup = opt.lastGroup || lastGroup;
     groupName = opt.groupName || groupName;
+    if ('expr' in opt) exprMode = Boolean(opt.expr);
+    if ('onExprInput' in opt) onExprInput = opt.onExprInput || null;
 }
 
 // at present only used by the layers popup menu
@@ -388,6 +394,13 @@ function bound(low,high) {
  * @returns {number} Integer value
  */
 function toInt() {
+    if (this.dataset?.expr === '1' && typeof this.value === 'string' && this.value.trimStart().startsWith('=')) {
+        const expr = this.value.trim();
+        if (this.setv) {
+            this.real = expr;
+        }
+        return expr;
+    }
     let nv = this.value !== '' ? parseInt(this.value) : null;
     if (isNaN(nv)) nv = 0;
     if (nv !== null && this.bound) nv = this.bound(nv);
@@ -404,6 +417,13 @@ function toInt() {
  * @returns {number} Float value
  */
 function toFloat() {
+    if (this.dataset?.expr === '1' && typeof this.value === 'string' && this.value.trimStart().startsWith('=')) {
+        const expr = this.value.trim();
+        if (this.setv) {
+            this.real = expr;
+        }
+        return expr;
+    }
     let nv = this.value !== '' ? parseFloat(this.value) : null;
     if (nv !== null && this.bound) nv = this.bound(nv);
     this.value = nv;
@@ -432,6 +452,13 @@ function toFloatArray() {
  * @returns {number} Degrees float
  */
 function toDegsFloat(){
+    if (this.dataset?.expr === '1' && typeof this.value === 'string' && this.value.trimStart().startsWith('=')) {
+        const expr = this.value.trim();
+        if (this.setv) {
+            this.real = expr;
+        }
+        return expr;
+    }
     let nv = this.value !== '' ? parseFloat(this.value) : null;
     if (nv !== null && this.bound) nv = this.bound(nv);
     nv = (nv+360)% 360; // bound the val to 0-359.99
@@ -737,6 +764,8 @@ function newInput(label, opt = {}) {
         size = opt.size ?? 5,
         height = opt.height || 0,
         action = opt.action || bindTo || inputAction,
+        allowExpr = Boolean(opt.expr || exprMode),
+        exprCb = opt.onexpr || onExprInput,
         ip = height > 1 ? DOC.createElement('textarea') : DOC.createElement('input');
 
     row.appendChild(newLabel(label));
@@ -748,7 +777,21 @@ function newInput(label, opt = {}) {
         sel.addEventListener('mouseleave', event => opt.selector('leave', { input: ip, event, opt }));
         row.appendChild(sel);
     }
-    row.appendChild(ip);
+    if (allowExpr) {
+        const fieldWrap = DOC.createElement('div');
+        fieldWrap.className = 'expr-field f-col';
+        const preview = DOC.createElement('div');
+        preview.className = 'expr-preview hide';
+        fieldWrap.appendChild(ip);
+        fieldWrap.appendChild(preview);
+        row.appendChild(fieldWrap);
+        ip.dataset.expr = '1';
+        ip.exprPreview = preview;
+        // Preserve direct pointer to the outer .var-row so hideshow() toggles the whole row.
+        ip._row = row;
+    } else {
+        row.appendChild(ip);
+    }
     row.setAttribute("class", opt.class || "var-row");
     if (height > 1) {
         ip.setAttribute("cols", size);
@@ -776,6 +819,12 @@ function newInput(label, opt = {}) {
     if (action) {
         ip.addEventListener('keydown', function(event) {
             let key = event.key;
+            if (allowExpr) {
+                if (key !== 'Escape') {
+                    event.stopPropagation();
+                }
+                return;
+            }
             if (
                 opt.text ||
                 (key >= '0' && key <= '9') ||
@@ -795,6 +844,11 @@ function newInput(label, opt = {}) {
             event.preventDefault();
             event.stopPropagation();
         });
+        if (allowExpr && exprCb) {
+            ip.addEventListener('input', function(event) {
+                exprCb(ip, event);
+            });
+        }
         ip.addEventListener('keyup', function(event) {
             if (event.keyCode === 13) {
                 ip.blur();
@@ -828,7 +882,8 @@ function addUnits(input, round) {
             input.real = value;
             input.value = (value / units).round(round);
         } else {
-            input.value = value;
+            input.real = value;
+            input.value = value ?? '';
         }
         // console.log({ value }, input.real, input.value );
         return input.real;

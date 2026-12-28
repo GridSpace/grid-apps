@@ -45,7 +45,8 @@ Customize how your G-code is formatted for your controller or post-processor:
 
 Macros insert custom G-code at key stages of toolpath generation. Each tab corresponds to a different context. In these boxes, you have access to [G-code macros](../gcode-macros). Not all macros are available in all contexts, so be careful!
 
-- **Header** — Runs once at the beginning of the job (e.g., mode override, move to safe Z)
+- **Header** — Runs once at the beginning of the job (e.g., mode override, move to safe Z; defaults to including `{vars}` on standard G-code CAM machines)
+- **Operation** — Runs at the start of each operation (defaults to `; starting {op_type} op` and `{op_vars}`; see [Variables & Expressions](./variables))
 - **Footer** — Runs at the end of the job (e.g., spindle stop, move to safe Z)
 - **Tool** — Called when changing tools. Automatic tool changes and tool measurement can be put here.
 - **Dwell** — Code for pausing movement/spindle at specified positions

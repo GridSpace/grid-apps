@@ -116,6 +116,7 @@ function device_from_code(code,mode) {
         gcodeTrack: valueOf(cmd.progress || code.progress, []),
         gcodeLayer: valueOf(cmd.layer || code.layer, []),
         gcodePre: valueOf(code.pre, []),
+        gcodeOp: mode === 'CAM' ? valueOf(code.op, clone(conf.defaults.cam.d.gcodeOp)) : [],
         gcodePost: valueOf(code.post, []),
         // post processor script of which only one exists
         // for XYZ.daVinci.Mini.w triggered in kiri.export
@@ -425,7 +426,8 @@ export const conf = {
                 useIndexed: false,
                 originCenter: false,
                 spindleMax: 0,
-                gcodePre: [],
+                gcodePre: ["{vars}"],
+                gcodeOp: ["; starting {op_type} op", "{op_vars}"],
                 gcodePost: [],
                 gcodeFExt: "",
                 gcodeSpace: true,
@@ -635,6 +637,7 @@ export const conf = {
                 camTraceType: "follow",
                 camTraceZBottom: 0,
                 camTraceZTop: 0,
+                camVars: [],
                 camZAnchor: "middle",
                 camZBottom: 0,
                 camZClearance: 1,
@@ -995,6 +998,7 @@ export const conf = {
             threaded: true,
             units: "mm",
             view: null,
+            warnUnusedVars: true,
             webGPU: false,
             zoomSpeed: 1.0,
         },

@@ -7,6 +7,7 @@ import { space } from '../../moto/space.js';
 import { PMODES } from './consts.js';
 import { colorSchemeRegistry } from './color/schemes.js';
 import { exportFile } from './export.js';
+import { resolveOpsForRun } from '../mode/cam/core/vars.js';
 
 /**
  * Get current color scheme
@@ -168,8 +169,27 @@ function prepareSlices(callback, scale = 1, offset = 0) {
     functions.clear_progress();
     platform.deselect();
     hide.slider();
-    view.set_slice();
     conf.save();
+
+    // Validate and dry-resolve CAM expression variables before entering slice/preview/export.
+    if (mode.is_cam()) {
+        const varCheck = resolveOpsForRun(settings);
+        if (!varCheck.ok) {
+            const summary = varCheck.errors
+                .slice(0, 3)
+                .map(err => `${err.opType}.${err.field}: ${err.message}`)
+                .join('<br>');
+            const extra = varCheck.errors.length > 3 ? `<br>(+${varCheck.errors.length - 3} more)` : '';
+            api.show.alert(`Invalid variable expression:<br>${summary}${extra}`, 10);
+            return;
+        }
+        const gcodeWarnings = varCheck.warnings.filter(w => w.field === 'gcode' || w.field === 'enable' || w.field === 'on' || w.field === 'off' || w.field === 'disable');
+        if (gcodeWarnings.length) {
+            api.show.alert(gcodeWarnings[0].message, 6);
+        }
+    }
+
+    view.set_slice();
 
     // allow client.js to generate support widgets
     event.emit('slice.begin', settings.mode);

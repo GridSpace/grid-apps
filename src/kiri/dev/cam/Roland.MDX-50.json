@@ -2,13 +2,13 @@
     "file-ext": "rml",
     "token-space": "",
     "strip-comments": true,
-    "pre":[
+    "pre": [
         "PA;PA;VS4;!VZ4;!PZ0,80;!MC1;"
     ],
-    "post":[
+    "post": [
         "PA;PA;!PZ0,2420;PU0,6096;!MC0;"
     ],
-    "dwell":[
+    "dwell": [
         "W{time};"
     ],
     "spindle": [
@@ -18,5 +18,6 @@
         "bed_width": 400,
         "bed_depth": 305,
         "spindle_max": 10000
-    }
+    },
+    "op": []
 }

@@ -192,6 +192,7 @@ function setDeviceCode(code, devicename) {
         [
             // ui.deviceName,
             ui.gcodePre,
+            ui.gcodeOp,
             ui.gcodePost,
             ui.bedDepth,
             ui.bedWidth,

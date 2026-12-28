@@ -2,8 +2,17 @@
 
 import { $, h } from '../../../../moto/webui.js';
 import { api } from '../../../app/api.js';
-import { env, opRender } from './init-ui.js';
+import { env, opRender, refreshOpStatuses } from './init-ui.js';
 import { Tool } from '../core/tool.js';
+import {
+    analyzeGCodeLines,
+    evalOpNumeric,
+    evaluateFilter,
+    evaluateOpField,
+    formatNumber,
+    getPrecedingToolId,
+    isExpression,
+} from '../core/vars.js';
 import { opFlip } from './cl-flip.js';
 import { selectHoles } from './cl-hole.js';
 import { selectHelical } from './cl-helical.js';
@@ -50,24 +59,85 @@ function gcodeEditor(label, field) {
 
 function opGCode(label, field = 'gcode') {
     api.dialog.show('any');
-    const { c_gcode } = h.bind(
+    const { c_gcode, c_gcode_status } = h.bind(
         $('mod-any'), h.div({ id: "camop_dialog" }, [
             h.label(label || 'custom gcode operation'),
             h.textarea({ id: "c_gcode", rows: 15, cols: 50 }),
+            h.div({ id: "c_gcode_status", class: "cam-gcode-status" }),
             h.button({
                 _: 'done', onclick: () => {
                     api.dialog.hide();
                     api.conf.save();
+                    refreshOpStatuses();
                 }
             })
         ])
     );
+    const updateModalValidation = () => {
+        const settings = conf.get();
+        const opRec = env.poppedRec;
+        const lines = c_gcode.value.trim() ? c_gcode.value.trim().split('\n') : [];
+        let result;
+        if (field === 'filter') {
+            result = evaluateFilter(lines, settings, opRec);
+            c_gcode.classList.toggle('expr-error', !result.valid);
+            c_gcode.classList.toggle('expr-warn', result.valid && Boolean(result.warning));
+            if (!result.valid) {
+                c_gcode_status.textContent = result.error;
+                c_gcode_status.className = 'cam-gcode-status expr-error';
+            } else if (result.empty) {
+                c_gcode_status.textContent = '';
+                c_gcode_status.className = 'cam-gcode-status';
+            } else if (result.warning) {
+                c_gcode_status.textContent = `${result.warning} → ${JSON.stringify(result.displayObj)}`;
+                c_gcode_status.className = 'cam-gcode-status expr-warn';
+            } else {
+                c_gcode_status.textContent = `→ ${JSON.stringify(result.displayObj)}`;
+                c_gcode_status.className = 'cam-gcode-status';
+            }
+        } else {
+            const ops = env.current?.process?.ops || [];
+            const opIndex = ops.indexOf(opRec);
+            const prevToolId = getPrecedingToolId(ops, opIndex);
+            result = analyzeGCodeLines(lines, settings, prevToolId);
+            c_gcode.classList.toggle('expr-error', !result.valid);
+            c_gcode.classList.toggle('expr-warn', result.valid && Boolean(result.warning));
+            if (!result.valid) {
+                c_gcode_status.textContent = result.error;
+                c_gcode_status.className = 'cam-gcode-status expr-error';
+            } else if (result.warning) {
+                c_gcode_status.textContent = result.warning;
+                c_gcode_status.className = 'cam-gcode-status expr-warn';
+            } else {
+                c_gcode_status.textContent = '';
+                c_gcode_status.className = 'cam-gcode-status';
+            }
+        }
+    };
     let av = env.poppedRec[field] || [];
     c_gcode.value = typeof (av) === 'string' ? av : av.join('\n');
-    c_gcode.onkeyup = (el) => {
-        env.poppedRec[field] = c_gcode.value.trim().split('\n');
+    c_gcode.oninput = () => {
+        env.poppedRec[field] = c_gcode.value.trim() ? c_gcode.value.trim().split('\n') : [];
+        api.function.clear_progress();
+        updateModalValidation();
+        refreshOpStatuses();
     };
+    updateModalValidation();
     c_gcode.focus();
+}
+
+/**
+ * Re-run live expression validation and preview updates on whichever pop-op is currently open.
+ */
+export function refreshActivePopOp() {
+    const rec = env.poppedRec;
+    if (!rec) {
+        return;
+    }
+    const popOp = env.popOp[rec.type];
+    if (popOp && popOp.using(rec)) {
+        popOp.validateAll();
+    }
 }
 
 /**
@@ -99,9 +169,83 @@ export function createPopOp(type, map) {
             }
             api.util.rec2ui(rec, op.inputs);
             op.hideshow();
+            op.validateAll();
         },
         using: (rec) => {
             return op.rec === rec;
+        },
+        validateInput: (fieldName, inp) => {
+            if (!inp || inp.dataset?.expr !== '1' || !op.rec) {
+                return;
+            }
+            const rawVal = inp.value;
+            const preview = inp.exprPreview;
+            if (!isExpression(rawVal)) {
+                inp.classList.remove('expr-active', 'expr-error', 'expr-warn');
+                inp.title = '';
+                if (preview) {
+                    preview.textContent = '';
+                    preview.title = '';
+                    preview.classList.add('hide');
+                    preview.classList.remove('expr-error', 'expr-warn');
+                }
+                return;
+            }
+            inp.classList.add('expr-active');
+            const res = evaluateOpField(op.rec, fieldName, rawVal, conf.get());
+            if (!res.valid) {
+                inp.classList.add('expr-error');
+                inp.classList.remove('expr-warn');
+                inp.title = res.error || 'Invalid expression';
+                if (preview) {
+                    preview.textContent = res.error || 'Invalid expression';
+                    preview.title = res.error || '';
+                    preview.classList.remove('hide', 'expr-warn');
+                    preview.classList.add('expr-error');
+                }
+            } else if (res.warning) {
+                inp.classList.remove('expr-error');
+                inp.classList.add('expr-warn');
+                inp.title = res.warning;
+                if (preview) {
+                    preview.textContent = `→ ${formatNumber(res.displayValue)}`;
+                    preview.title = res.warning;
+                    preview.classList.remove('hide', 'expr-error');
+                    preview.classList.add('expr-warn');
+                }
+            } else {
+                inp.classList.remove('expr-error', 'expr-warn');
+                inp.title = '';
+                if (preview) {
+                    preview.textContent = `→ ${formatNumber(res.displayValue)}`;
+                    preview.title = '';
+                    preview.classList.remove('hide', 'expr-error', 'expr-warn');
+                }
+            }
+        },
+        validateInputByEl: (inp) => {
+            if (!op.inputs || !op.rec) {
+                return;
+            }
+            for (const [key, el] of Object.entries(op.inputs)) {
+                if (el === inp) {
+                    op.rec[key] = inp.value;
+                    op.validateInput(key, inp);
+                    api.function.clear_progress();
+                    refreshOpStatuses();
+                    return;
+                }
+            }
+        },
+        validateAll: () => {
+            if (!op.inputs || !op.rec) {
+                return;
+            }
+            for (const [key, el] of Object.entries(op.inputs)) {
+                if (el?.dataset?.expr === '1') {
+                    op.validateInput(key, el);
+                }
+            }
         },
         bind: (ev) => {
             api.util.ui2rec(op.rec, op.inputs);
@@ -121,11 +265,17 @@ export function createPopOp(type, map) {
             for (let [key, val] of Object.entries(op.rec)) {
                 let saveTo = map[key];
                 if (saveTo && typeof (key) === 'string' && !key.startsWith("~")) {
+                    // Do not propagate invalid expression strings back into process defaults.
+                    if (isExpression(val) && !evaluateOpField(op.rec, key, val, settings).valid) {
+                        continue;
+                    }
                     env.current.process[saveTo] = val;
                 }
             }
             api.conf.save();
             op.hideshow();
+            op.validateAll();
+            refreshOpStatuses();
         },
         new: () => {
             let rec = { type };
@@ -139,7 +289,8 @@ export function createPopOp(type, map) {
         hideshow: () => {
             let conf = api.conf.get();
             for (let inp of Object.values(op.inputs)) {
-                let parent = inp.parentElement;
+                // Support expression-wrapped inputs where inp.parentElement is .expr-field instead of .var-row.
+                let parent = inp._row || inp.parentElement;
                 if (parent && parent.setVisible && parent.__opt.show) {
                     // for normal inputs
                     parent.setVisible(parent.__opt.show(op, conf));
@@ -205,7 +356,9 @@ export function createPopOp(type, map) {
         addTo: op.div,
         bindTo: op.bind,
         lastDiv: op.div,
-        lastGroup: op.group
+        lastGroup: op.group,
+        expr: true,
+        onExprInput: (ip) => op.validateInputByEl(ip),
     });
     return op;
 }
@@ -218,7 +371,9 @@ export function createPopOps() {
 
     function selector(type, { input, event, opt }) {
         let which = opt?.top ? 'top' : opt?.bottom ? 'bottom' : 'unknown';
-        let value = parseFloat(input.value);
+        let value = isExpression(input.value)
+            ? evalOpNumeric(env.poppedRec, opt.field, conf.get(), 0)
+            : parseFloat(input.value);
         switch (type) {
             case 'click':
                 let rec = env.poppedRec;
@@ -279,8 +434,9 @@ export function createPopOps() {
     const ov_hover = {
         hover(ie) {
             if (ie === 'enter') {
-                showZTop(env.poppedRec.ov_topz);
-                showZBottom(env.poppedRec.ov_botz);
+                const settings = conf.get();
+                showZTop(evalOpNumeric(env.poppedRec, 'ov_topz', settings, 0));
+                showZBottom(evalOpNumeric(env.poppedRec, 'ov_botz', settings, 0));
             } else {
                 updateStock();
             }
@@ -462,9 +618,9 @@ export function createPopOps() {
         sep: UC.newBlank({ class: "pop-sep" }),
         angle: UC.newInput(LANG.cc_sang_s, { title: LANG.cc_sang_l, convert: toFloat, bound: UC.bound(0.01, 180.0) }),
         step: UC.newInput(LANG.cc_sovr_s, { title: LANG.cc_sovr_l, convert: toFloat, bound: UC.bound(0.01, 100.0) }),
-        sepDn: UC.newBlank({ class: "pop-sep", show: () => env.poppedRec.down > 0 }),
+        sepDn: UC.newBlank({ class: "pop-sep", show: () => evalOpNumeric(env.poppedRec, 'down', conf.get(), 0) > 0 }),
         down: UC.newInput(LANG.cc_sdwn_s, { title: LANG.cc_sdwn_l, convert: toFloat, units, show: isWebGPU }),
-        expand: UC.newInput(LANG.cl_xpnd_s, { title: LANG.cl_xpnd_l, convert: toFloat, units, show: () => env.poppedRec.down > 0 }),
+        expand: UC.newInput(LANG.cl_xpnd_s, { title: LANG.cl_xpnd_l, convert: toFloat, units, show: () => evalOpNumeric(env.poppedRec, 'down', conf.get(), 0) > 0 }),
         sep: UC.newBlank({ class: "pop-sep" }),
         offStart: UC.newInput(LANG.ci_laso_s, { title: LANG.ci_laso_l, convert: toFloat}),
         offEnd: UC.newInput(LANG.ci_laeo_s, { title: LANG.ci_laeo_l, convert: toFloat}),
@@ -836,5 +992,8 @@ export function createPopOps() {
         ov_botz: UC.newInput(LANG.ou_zbot_s, ov_botz),
         exp_end: UC.endExpand(),
     };
+
+    // Reset expression mode so subsequent non-CAM-op inputs keep standard numeric behavior.
+    UC.restore({ expr: false, onExprInput: null });
 
 }

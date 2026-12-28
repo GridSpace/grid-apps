@@ -8,6 +8,7 @@
     "originCenter": false,
     "spindleMax": 8000,
     "gcodePre": [
+        "{vars}",
         "G21 ; set units to MM (required)",
         "G90 ; absolute position mode (required)",
         "M03 S20000 ; spindle on"

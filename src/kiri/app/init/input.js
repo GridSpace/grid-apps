@@ -271,6 +271,7 @@ export function init_input() {
         gcodeEd:          newGroup(LANG.dv_gr_gco, $('dg'), {group:"dgcp", inline, modes:GCODE}),
         gcodeMacros:      newRow([
             (ui.gcodePre      = newGCode(LANG.dv_head_s, {title:LANG.dv_head_l, modes:GCODE, area:gcode})).button,
+            (ui.gcodeOp       = newGCode(LANG.dv_op_s,   {title:LANG.dv_op_l,   modes:CAM,   area:gcode})).button,
             (ui.gcodePost     = newGCode(LANG.dv_foot_s, {title:LANG.dv_foot_l, modes:GCODE, area:gcode})).button,
             (ui.gcodeLayer    = newGCode(LANG.dv_layr_s, {title:LANG.dv_layr_l, modes:FDM,   area:gcode})).button,
             (ui.gcodeTrack    = newGCode(LANG.dv_prog_s, {title:LANG.dv_prog_l, modes:FDM,   area:gcode})).button,
@@ -307,6 +308,7 @@ export function init_input() {
         manifold:         newBoolean(LANG.op_mani_s, preferences.booleanSave, {title: LANG.op_mani_l, modes:CAM}, "manifold"),
         animesh:          newSelect(LANG.op_anim_s, {title: LANG.op_anim_l, action: preferences.aniMeshSave, modes:CAM}, "animesh"),
         units:            newSelect(LANG.op_unit_s, {title: LANG.op_unit_l, action: preferences.unitsSave, modes:CAM}, "units"),
+        warnUnusedVars:   newBoolean(LANG.op_wuvr_s, preferences.booleanSave, {title: LANG.op_wuvr_l, modes:CAM}),
         edgeangle:        newInput(LANG.op_spoa_s, {title:LANG.op_spoa_l, convert:toFloat, size:3}),
         _____:            newGroup(LANG.lo_menu, $('prefs-lay'), {inline}),
         autoSave:         newBoolean(LANG.op_save_s, preferences.booleanSave, {title:LANG.op_save_l}),

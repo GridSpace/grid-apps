@@ -40,6 +40,7 @@ const sidebars = {
                 "kiri-moto/CAM/machines",
                 "kiri-moto/CAM/tools",
                 "kiri-moto/CAM/ops",
+                "kiri-moto/CAM/variables",
               ],
             },
           ],

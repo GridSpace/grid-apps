@@ -100,6 +100,7 @@ function booleanSave() {
     control.showRulers = ui.showRulers.checked;
     control.spaceRandoX = ui.spaceRandoX.checked;
     // control.threaded = setThreaded(ui.threaded.checked);
+    control.warnUnusedVars = ui.warnUnusedVars.checked;
     control.webGPU = ui.webGPU.checked;
     space.view.setZoom(control.reverseZoom, control.zoomSpeed);
     // platform.layout();

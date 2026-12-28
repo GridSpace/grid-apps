@@ -2,6 +2,13 @@
 
 import { base } from '../../../../geo/base.js';
 import { version } from '../../../../moto/license.js';
+import {
+    evalExportVarsForOp,
+    formatGlobalVarsComment,
+    formatOpVarsComment,
+    getToolProps,
+    getUnitScale,
+} from '../core/vars.js';
 
 const { util } = base;
 
@@ -33,6 +40,7 @@ export function cam_export(print, online) {
         cmdToolChange = device.gcodeChange || ["M6 T{tool}"],
         cmdSpindle = device.gcodeSpindle || ["M3 S{speed}"],
         cmdDwell = device.gcodeDwell || ["G4 P{time}"],
+        cmdOp = device.gcodeOp !== undefined ? device.gcodeOp : (isRML ? [] : ["; starting {op_type} op", "{op_vars}"]),
         axis = { X: 'X', Y: 'Y', Z: 'Z', A: 'A', F: 'F', R: 'R', I: 'I', J: 'J' },
         dev = settings.device,
         spro = settings.process,
@@ -77,8 +85,15 @@ export function cam_export(print, online) {
             time_sec: 0,
             time_ms: 0,
             time: 0,
-            stock_z: stock.z
-        };
+            stock_z: stock.z,
+            vars: formatGlobalVarsComment(spro.camVars),
+            op_vars: "",
+            op_type: "",
+            op_name: "",
+            ...evalExportVarsForOp(settings, null, null),
+        },
+        opExtraConsts = { last_tool: undefined },
+        unitScale = getUnitScale(settings);
 
     // console.log({ offset, origin, stock });
 
@@ -152,22 +167,30 @@ export function cam_export(print, online) {
         if (typeof (array) === 'string') {
             array = array.split('\n');
         }
-        for (i = 0; i < array.length; i++) {
-            line = print.constReplace(array[i], consts);
-            if (!isRML && stripComments && (cidx = line.indexOf(";")) >= 0) {
-                line = line.substring(0, cidx).trim();
-                if (line.length === 0) continue;
+        for (let idx = 0; idx < array.length; idx++) {
+            const expanded = print.constReplace(array[idx], consts);
+            // Split multi-line macro expansions (such as {vars} and {op_vars}) so
+            // gcodeStrip and ;; REWRITE-COMMENTS-PARENS apply cleanly to every line.
+            const subLines = String(expanded ?? '').split('\n');
+            for (let subLine of subLines) {
+                if (subLine.length === 0) {
+                    continue;
+                }
+                if (!isRML && stripComments && (cidx = subLine.indexOf(";")) >= 0) {
+                    subLine = subLine.substring(0, cidx).trim();
+                    if (subLine.length === 0) continue;
+                }
+                if (subLine.indexOf('G20') === 0) {
+                    factor = 1 / 25.4;
+                    consts.top = (offset ? dev.bedDepth : dev.bedDepth / 2) * factor;
+                    consts.left = (offset ? 0 : -dev.bedWidth / 2) * factor;
+                    consts.right = (offset ? dev.bedWidth : dev.bedWidth / 2) * factor;
+                    consts.bottom = (offset ? 0 : -dev.bedDepth / 2) * factor;
+                } else if (subLine.indexOf('G21') === 0) {
+                    factor = 1;
+                }
+                append(subLine);
             }
-            if (line.indexOf('G20') === 0) {
-                factor = 1 / 25.4;
-                consts.top = (offset ? dev.bedDepth : dev.bedDepth / 2) * factor;
-                consts.left = (offset ? 0 : -dev.bedWidth / 2) * factor;
-                consts.right = (offset ? dev.bedWidth : dev.bedWidth / 2) * factor;
-                consts.bottom = (offset ? 0 : -dev.bedDepth / 2) * factor;
-            } else if (line.indexOf('G21') === 0) {
-                factor = 1;
-            }
-            append(line);
         }
     }
 
@@ -436,7 +459,7 @@ export function cam_export(print, online) {
         append(`; Target: ${settings.filter[settings.mode]}`);
         append("; --- process ---");
         for (let pk in spro) {
-            if (pk !== "ops" && pk !== "op2") {
+            if (pk !== "ops" && pk !== "op2" && pk !== "camVars") {
                 append("; " + pk + " = " + spro[pk]);
             }
         }
@@ -515,10 +538,24 @@ export function cam_export(print, online) {
             }
             mode = newmode;
             if (mode) {
+                const isGCodeOp = mode.type === 'gcode' || mode.type === 'laser on' || mode.type === 'laser off';
+                const activeToolId = isGCodeOp
+                    ? (mode._gcodeLastToolId ?? pos.t?.getID() ?? null)
+                    : (mode.tool ?? pos.t?.getID() ?? null);
+                opExtraConsts = {
+                    op_type: mode.type,
+                    op_name: mode.rename || mode.type,
+                    op_vars: formatOpVarsComment(mode._opVarValues),
+                    ...evalExportVarsForOp(settings, mode, activeToolId),
+                    // Explicitly clear last_tool on non-gcode ops so QuickJS does not retain stale globals.
+                    last_tool: isGCodeOp && activeToolId != null
+                        ? (getToolProps(settings, activeToolId, unitScale) || undefined)
+                        : undefined,
+                };
                 section(sectionName(opnum++, mode, layerout));
-            }
-            if (!stripComments && mode) {
-                append("; starting " + mode.type + " op");
+                if (cmdOp && cmdOp.length) {
+                    filterEmit(cmdOp, { ...consts, ...opExtraConsts });
+                }
             }
         }
         newSpindle = layerout.spindle;
@@ -529,7 +566,7 @@ export function cam_export(print, online) {
                 return;
             }
             if (out.gcode && Array.isArray(out.gcode)) {
-                filterEmit(out.gcode, consts);
+                filterEmit(out.gcode, { ...consts, ...opExtraConsts });
             } else {
                 moveTo(out, { newOp: ind === 0 ? newOp : false });
             }

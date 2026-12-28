@@ -265,8 +265,40 @@ details[open] summary::after {
         border: 1px solid #666;
     }
     #oplist > div:hover,
-    #op-add:hover {
+    #op-add:hover,
+    #var-add:hover {
         background-color: var(--blue-1);
+    }
+    .cam-var-name,
+    .cam-var-val {
+        background-color: #282828;
+        color: white;
+        border-color: #666;
+    }
+    .cam-var-eval,
+    .expr-preview,
+    .cam-gcode-status {
+        color: #bbb;
+    }
+    .expr-error {
+        border-color: #ff6b6b !important;
+        background-color: rgba(255, 80, 80, 0.2) !important;
+    }
+    .expr-warn {
+        border-color: #f0b429 !important;
+        background-color: rgba(240, 180, 41, 0.18) !important;
+    }
+    .cam-var-eval.expr-error,
+    .expr-preview.expr-error,
+    .cam-gcode-status.expr-error {
+        background-color: transparent !important;
+        color: #ff8080;
+    }
+    .cam-var-eval.expr-warn,
+    .expr-preview.expr-warn,
+    .cam-gcode-status.expr-warn {
+        background-color: transparent !important;
+        color: #f7c948;
     }
     #oplist div:hover .del {
         color: #777 !important;
@@ -834,8 +866,12 @@ details[open] summary::after {
     /* max-height: 250px;
     overflow-y: auto; */
 }
-#ws-widgets, #camops, #fdm-ranges {
+#ws-widgets, #camops, #camvars, #fdm-ranges {
     padding: 0 4px 0 4px;
+}
+#camvars {
+    padding-bottom: 2px;
+    text-transform: none;
 }
 #camops {
     padding-bottom: 2px;
@@ -2307,6 +2343,42 @@ details[open] summary::after {
 .settings .set-header a {
     font-size: smaller;
 }
+.set-header .set-help {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 5px;
+    color: inherit;
+    opacity: 0.7;
+    text-decoration: none;
+    font-size: 11px;
+}
+.set-header .set-help:hover {
+    opacity: 1;
+}
+.set-header .set-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-right: 16px;
+    color: inherit;
+}
+.set-header .set-icon-btn {
+    background: transparent;
+    border: none;
+    padding: 0 2px;
+    margin: 0;
+    min-width: 0;
+    color: inherit;
+    opacity: 0.7;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    font-size: 11px;
+}
+.set-header .set-icon-btn:hover {
+    opacity: 1;
+    background: transparent;
+}
 #dev-sel, .dev-sel {
     margin-bottom: 0 !important;
 }
@@ -2622,4 +2694,162 @@ html.cam-anim-view #mid > .f-row.j-center {
 
 .em20 {
     max-width: 20em;
+}
+
+/* CAM Variables pane and inline expression fields */
+#varlist {
+    gap: 3px;
+    padding-top: 2px;
+    margin-bottom: 3px;
+    max-height: 220px;
+    overflow-y: auto;
+}
+#var-add {
+    cursor: pointer;
+    text-align: center;
+    padding: 2px 4px;
+    border-radius: 3px;
+}
+#var-add:focus,
+#var-add:focus-visible {
+    outline: 1px solid var(--blue-2);
+    outline-offset: -1px;
+}
+.cam-var-row {
+    gap: 1px;
+    text-transform: none;
+}
+.cam-var-inputs {
+    gap: 2px;
+    width: 100%;
+}
+.cam-var-name,
+.cam-var-val {
+    min-width: 0;
+    padding: 2px 4px;
+    font-family: monospace;
+    font-size: 11px;
+    border: 1px solid #bbb;
+    border-radius: 3px;
+    text-transform: none;
+}
+.cam-var-name {
+    width: 32%;
+    flex: 0 0 32%;
+}
+.cam-var-eq {
+    font-size: 11px;
+    color: #777;
+    padding: 0 1px;
+}
+.cam-var-val {
+    flex: 1 1 auto;
+}
+.cam-var-row .del {
+    cursor: pointer;
+    color: #888;
+    padding: 0 2px;
+    font-size: 11px;
+}
+.cam-var-row .del:hover {
+    color: #d33;
+}
+.cam-var-eval {
+    font-family: monospace;
+    font-size: 10px;
+    color: #666;
+    text-align: right;
+    padding-right: 16px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-transform: none;
+}
+.expr-field {
+    align-items: flex-end;
+    text-transform: none;
+}
+.expr-field input[data-expr="1"] {
+    text-transform: none;
+    transition: width 0.1s ease;
+}
+.expr-field input.expr-active {
+    width: 140px;
+    max-width: none;
+    font-family: monospace;
+    font-size: 11px;
+}
+.expr-preview {
+    font-family: monospace;
+    font-size: 10px;
+    color: #666;
+    max-width: 144px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.2;
+    padding-top: 1px;
+    text-transform: none;
+}
+.expr-error {
+    border: 1px solid #d93025 !important;
+    background-color: rgba(217, 48, 37, 0.12) !important;
+}
+.expr-warn {
+    border: 1px solid #d99100 !important;
+    background-color: rgba(240, 180, 41, 0.16) !important;
+}
+.cam-var-eval.expr-error,
+.expr-preview.expr-error,
+.cam-gcode-status.expr-error {
+    border: none !important;
+    background-color: transparent !important;
+    color: #c62828;
+}
+.expr-preview.expr-error {
+    white-space: normal;
+    word-break: break-word;
+    text-align: right;
+}
+.cam-var-eval.expr-warn,
+.expr-preview.expr-warn,
+.cam-gcode-status.expr-warn {
+    border: none !important;
+    background-color: transparent !important;
+    color: #9e6b00;
+}
+.cam-gcode-status {
+    font-family: monospace;
+    font-size: 11px;
+    min-height: 14px;
+    max-width: 420px;
+    margin: 2px 0 6px 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    text-transform: none;
+}
+#oplist > div.op-error {
+    border-left: 3px solid #d93025 !important;
+}
+#oplist > div.op-warn {
+    border-left: 3px solid #d99100 !important;
+}
+#camvars_dialog {
+    flex-direction: column;
+}
+#camvars_dialog label {
+    text-align: center;
+    display: block;
+}
+#camvars_dialog textarea {
+    border: 1px solid gray;
+    margin: 5px 1px;
+    font-family: monospace;
+    font-size: 12px;
+    text-transform: none;
+}
+.cam-vars-dialog-actions {
+    justify-content: center;
+    gap: 6px;
+    margin-top: 4px;
 }

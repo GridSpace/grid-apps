@@ -2,23 +2,24 @@
     "file-ext": "nc",
     "token-space": " ",
     "strip-comments": true,
-    "pre":[
+    "pre": [
+        "{vars}",
         "G21 ; set units to MM (required)",
         "G90 ; absolute position mode (required)"
     ],
-    "post":[
+    "post": [
         "M30 ; program end"
     ],
-    "tool-change":[
+    "tool-change": [
         "M6 T{tool} ; change tool to '{tool_name}'"
     ],
-	"dwell":[
-		"G4 P{time} ; dwell for {time}ms"
-	],
-	"settings": {
-		"origin_center": false,
-		"spindle_max": 12000,
-		"bed_width": 290,
-		"bed_depth": 200
-	}
+    "dwell": [
+        "G4 P{time} ; dwell for {time}ms"
+    ],
+    "settings": {
+        "origin_center": false,
+        "spindle_max": 12000,
+        "bed_width": 290,
+        "bed_depth": 200
+    }
 }
