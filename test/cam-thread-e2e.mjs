@@ -456,18 +456,19 @@ async function loadMesh(cdp, verts, filename) {
 }
 
 /**
- * Query real Kiri:Moto worker cylinder detection to find all vertical cylinders
- * matching the supplied target descriptors and return their root face IDs.
+ * Query real Kiri:Moto worker slice-based cylinder detection to find all
+ * vertical cylinders (internal holes or external bosses) matching the supplied
+ * target descriptors and return descriptor objects ready for op.cylinders.
  */
-async function detectCylinderRoots(cdp, widgetId, targets, tolerance = 0.25) {
+async function detectCylinders(cdp, widgetId, targets, tolerance = 0.25) {
     return await cdp.evaluate(`(async () => {
         const api = window.kiri_api;
         const settings = api.conf.get();
-        await new Promise(resolve => api.client.send('cam_surfaces', { settings, index: false }, resolve));
         const res = await new Promise(resolve => api.client.send('cam_cylinder_match', {
             id: ${JSON.stringify(widgetId)},
             targets: ${JSON.stringify(targets)},
-            tolerance: ${tolerance}
+            tolerance: ${tolerance},
+            settings
         }, resolve));
         return res;
     })()`);
@@ -771,7 +772,7 @@ async function runStandardCase(cdp, Manifold, spec) {
         window.kiri_api.conf.update();
     })()`);
 
-    const matched = cylTargets ? await detectCylinderRoots(cdp, wid, cylTargets, spec.matchTol ?? 0.25) : [];
+    const matched = cylTargets ? await detectCylinders(cdp, wid, cylTargets, spec.matchTol ?? 0.25) : [];
     const ops = opsBuilder({ wid, matched, stock });
 
     await cdp.evaluate(`(() => {
@@ -933,12 +934,12 @@ async function main() {
                     await loadMesh(cdp, manifoldToFlatVerts(solid), '01-tool-editor.stl');
                     solid.delete();
 
-                    const cyls = await detectCylinderRoots(cdp, await cdp.evaluate(`window.kiri_api.widgets.all()[0].id`), [{ diam: 5.0, interior: true }]);
+                    const cyls = await detectCylinders(cdp, await cdp.evaluate(`window.kiri_api.widgets.all()[0].id`), [{ diam: 5.0, interior: true }]);
                     await cdp.evaluate(`(() => {
                         const api = window.kiri_api;
                         const w = api.widgets.all()[0];
                         api.conf.get().process.ops = [${JSON.stringify(baseThreadOp({ cylinders: {} }))}];
-                        api.conf.get().process.ops[0].cylinders[w.id] = ${JSON.stringify(cyls.map(c => c.face))};
+                        api.conf.get().process.ops[0].cylinders[w.id] = ${JSON.stringify(cyls)};
                         api.conf.save();
                         api.conf.update_fields();
                     })()`);
@@ -1012,7 +1013,7 @@ async function main() {
                     cylTargets: [{ diam: 5.0, interior: true }],
                     opsBuilder: ({ wid, matched }) => [
                         { type: 'drill', tool: 1014, spindle: 2000, rate: 250, down: 5, dwell: 0, lift: 1, thru: 0, mark: false, precision: 1, axis: '-', drills: { [wid]: [{ x: 0, y: 0, z: 14, depth: 10, diam: 5.0, selected: true }] } },
-                        baseThreadOp({ passes: 3, springPasses: 1, bottomClear: 0.5, feed: 750, rate: 200, cylinders: { [wid]: matched.map(c => c.face) } })
+                        baseThreadOp({ passes: 3, springPasses: 1, bottomClear: 0.5, feed: 750, rate: 200, cylinders: { [wid]: matched } })
                     ],
                     previewCamera: { x: 0, y: 0, z: 9, left: 0.65, up: 0.68, distance: 34 },
                     animCamera: { x: 0, y: 0, z: 9, left: 0.48, up: 0.48, distance: 22 },
@@ -1042,7 +1043,7 @@ async function main() {
                     cylTargets: [{ diam: 6.8, interior: true }],
                     opsBuilder: ({ wid, matched }) => [
                         { type: 'drill', tool: 1015, spindle: 2000, rate: 250, down: 5, dwell: 0, lift: 1, thru: 1.0, mark: false, precision: 1, axis: '-', drills: { [wid]: [{ x: 0, y: 0, z: 12, depth: 12, diam: 6.8, selected: true }] } },
-                        baseThreadOp({ metricPreset: 'M8x1.25', passes: 2, springPasses: 0, bottomClear: 0, thru: 1.0, cylinders: { [wid]: matched.map(c => c.face) } })
+                        baseThreadOp({ metricPreset: 'M8x1.25', passes: 2, springPasses: 0, bottomClear: 0, thru: 1.0, cylinders: { [wid]: matched } })
                     ],
                     previewCamera: { x: 0, y: 0, z: 6, left: 0.55, up: 0.72, distance: 35 },
                     animCamera: { x: 0, y: 0, z: 5.5, left: 0.45, up: 0.52, distance: 20 },
@@ -1068,7 +1069,7 @@ async function main() {
                     cylTargets: [{ diam: 8.0, interior: false }],
                     opsBuilder: ({ wid, matched }) => [
                         { type: 'rough', tool: 1000, spindle: 3000, rate: 800, plunge: 250, down: 2.5, step: 0.45, leave: 0, leavez: 0, clear: true, voids: false, inside: false, top: true, flat: true, direction: 'climb', all: false, omitthru: true },
-                        baseThreadOp({ metricPreset: 'M8x1.25', refDiam: 'major', passes: 2, springPasses: 1, bottomClear: 0.5, feed: 400, cylinders: { [wid]: matched.map(c => c.face) } })
+                        baseThreadOp({ metricPreset: 'M8x1.25', refDiam: 'major', passes: 2, springPasses: 1, bottomClear: 0.5, feed: 400, cylinders: { [wid]: matched } })
                     ],
                     previewCamera: { x: 0, y: 0, z: 9, left: 0.72, up: 0.95, distance: 38 },
                     animCamera: { x: 0, y: 0, z: 9, left: 0.72, up: 1.05, distance: 26 },
@@ -1096,7 +1097,7 @@ async function main() {
                     cylTargets: [{ diam: 6.8, interior: true }],
                     opsBuilder: ({ wid, matched }) => [
                         { type: 'drill', tool: 1015, spindle: 2000, rate: 250, down: 5, dwell: 0, lift: 1, thru: 0, mark: false, precision: 1, axis: '-', drills: { [wid]: [{ x: 0, y: 0, z: 14, depth: 10, diam: 6.8, selected: true }] } },
-                        baseThreadOp({ metricPreset: 'M8x1.25', hand: 'left', direction: 'conventional', passes: 2, springPasses: 0, cylinders: { [wid]: matched.map(c => c.face) } })
+                        baseThreadOp({ metricPreset: 'M8x1.25', hand: 'left', direction: 'conventional', passes: 2, springPasses: 0, cylinders: { [wid]: matched } })
                     ],
                     previewCamera: { x: 0, y: 0, z: 9, left: 0.65, up: 0.68, distance: 34 },
                     animCamera: { x: 0, y: 0, z: 8.5, left: 0.55, up: 0.60, distance: 20 },
@@ -1122,7 +1123,7 @@ async function main() {
                     cylTargets: [{ diam: 5.0, interior: true }],
                     opsBuilder: ({ wid, matched }) => [
                         { type: 'drill', tool: 1014, spindle: 2000, rate: 250, down: 5, dwell: 0, lift: 1, thru: 0, mark: false, precision: 1, axis: '-', drills: { [wid]: [{ x: 0, y: 0, z: 12, depth: 8, diam: 5.0, selected: true }] } },
-                        baseThreadOp({ tool: 1011, passes: 2, springPasses: 0, bottomClear: 0.5, cylinders: { [wid]: matched.map(c => c.face) } })
+                        baseThreadOp({ tool: 1011, passes: 2, springPasses: 0, bottomClear: 0.5, cylinders: { [wid]: matched } })
                     ],
                     previewCamera: { x: 0, y: 0, z: 8, left: 0.65, up: 0.72, distance: 32 },
                     animCamera: { x: 0, y: 0, z: 7.5, left: 0.55, up: 0.62, distance: 18 },
@@ -1148,7 +1149,7 @@ async function main() {
                     cylTargets: [{ diam: 5.0, interior: true }],
                     opsBuilder: ({ wid, matched }) => [
                         { type: 'drill', tool: 1014, spindle: 2000, rate: 250, down: 5, dwell: 0, lift: 1, thru: 0, mark: false, precision: 1, axis: '-', drills: { [wid]: [{ x: 0, y: 0, z: 16, depth: 11, diam: 5.0, selected: true }] } },
-                        baseThreadOp({ tool: 1009, passes: 1, springPasses: 0, bottomClear: 0.5, cylinders: { [wid]: matched.map(c => c.face) } })
+                        baseThreadOp({ tool: 1009, passes: 1, springPasses: 0, bottomClear: 0.5, cylinders: { [wid]: matched } })
                     ],
                     previewCamera: { x: 0, y: 0, z: 10, left: 0.65, up: 0.72, distance: 35 },
                     animCamera: { x: 0, y: 0, z: 10, left: 0.55, up: 0.62, distance: 19 },
@@ -1184,8 +1185,8 @@ async function main() {
                         const right = matched.find(c => c.center.x > 0);
                         return [
                             { type: 'drill', tool: 1014, spindle: 2000, rate: 250, down: 5, dwell: 0, lift: 1, thru: 0, mark: false, precision: 1, axis: '-', drills: { [wid]: [{ x: -10, y: 0, z: 14, depth: 10, diam: 5.0, selected: true }, { x: 10, y: 0, z: 14, depth: 10, diam: 5.0, selected: true }] } },
-                            baseThreadOp({ tool: 1008, standard: 'unc', uncPreset: '1/4-20', pitchOffset: 0.08, passes: 2, springPasses: 0, cylinders: { [wid]: [left.face] } }),
-                            baseThreadOp({ tool: 1008, standard: 'unf', unfPreset: '1/4-28', pitchOffset: 0.0, passes: 2, springPasses: 0, cylinders: { [wid]: [right.face] } })
+                            baseThreadOp({ tool: 1008, standard: 'unc', uncPreset: '1/4-20', pitchOffset: 0.08, passes: 2, springPasses: 0, cylinders: { [wid]: [left] } }),
+                            baseThreadOp({ tool: 1008, standard: 'unf', unfPreset: '1/4-28', pitchOffset: 0.0, passes: 2, springPasses: 0, cylinders: { [wid]: [right] } })
                         ];
                     },
                     previewCamera: { x: 0, y: 0, z: 9, left: 0.35, up: 0.72, distance: 46 },
@@ -1213,8 +1214,8 @@ async function main() {
                     cylTargets: [{ diam: 10.0, interior: true }],
                     opsBuilder: ({ wid, matched }) => [
                         // Pre-bore the Ø8.4 mm minor diameter cleanly using a 1/4" (6.35 mm) endmill so no island remains.
-                        { type: 'helical', tool: 1000, spindle: 3000, rate: 300, feed: 600, down: 2.5, finish: true, startAng: 0, offOver: 0.8 + 6.35 / 2, entry: 'center', entryOffset: 0, exit: 'neutral', reverse: false, clockwise: false, thru: 0, forceStartAng: false, fromTop: false, offset: 'inside', cylinders: { [wid]: matched.map(c => c.face) } },
-                        baseThreadOp({ standard: 'custom', pitch: 1.5, radialDepth: 0.8, refDiam: 'major', passes: 3, stepMode: 'equal', springPasses: 0, cylinders: { [wid]: matched.map(c => c.face) } })
+                        { type: 'helical', tool: 1000, spindle: 3000, rate: 300, feed: 600, down: 2.5, finish: true, startAng: 0, offOver: 0.8 + 6.35 / 2, entry: 'center', entryOffset: 0, exit: 'neutral', reverse: false, clockwise: false, thru: 0, forceStartAng: false, fromTop: false, offset: 'inside', cylinders: { [wid]: matched } },
+                        baseThreadOp({ standard: 'custom', pitch: 1.5, radialDepth: 0.8, refDiam: 'major', passes: 3, stepMode: 'equal', springPasses: 0, cylinders: { [wid]: matched } })
                     ],
                     previewCamera: { x: 0, y: 0, z: 9, left: 0.65, up: 0.70, distance: 35 },
                     animCamera: { x: 0, y: 0, z: 8.5, left: 0.55, up: 0.62, distance: 26 },
@@ -1261,27 +1262,69 @@ async function main() {
                         window.kiri_api.conf.save();
                     })()`);
 
-                    // Start from just 1 sample Ø5.0 hole, then invoke cam_cylinder_match!
-                    const matched = await detectCylinderRoots(cdp, wid, [{ diam: 5.0, interior: true }], 0.15);
-                    assert.equal(matched.length, 4, `expected 4 matched Ø5.0 holes (excluding Ø8.0), got ${matched.length}`);
-
+                    // Exercise the real UI Thread op -> Match button flow to display the clickable InstancedMesh overlay
+                    // (4 matched Ø5.0 mm holes highlighted red, 1 non-matching Ø8.0 mm decoy hole highlighted green).
                     await cdp.evaluate(`(() => {
                         const api = window.kiri_api;
-                        const w = api.widgets.forid(${JSON.stringify(wid)});
-                        w.selectFaces(${JSON.stringify(matched.flatMap(m => m.faces))});
                         api.conf.get().process.ops = [
-                            { type: 'drill', tool: 1014, spindle: 2000, rate: 250, down: 5, dwell: 0, lift: 1, thru: 0, mark: false, precision: 1, axis: '-', drills: { ${JSON.stringify(wid)}: ${JSON.stringify(matched.map(m => ({ x: m.center.x, y: m.center.y, z: 12, depth: 9, diam: 5.0, selected: true })))} } },
-                            ${JSON.stringify(baseThreadOp({ passes: 1, springPasses: 0, cylinders: { [wid]: matched.map(m => m.face) } }))}
+                            ${JSON.stringify(baseThreadOp({ metricPreset: 'M6x1.0', passes: 1, springPasses: 0, cylinders: {} }))}
                         ];
                         api.conf.save();
                         api.conf.update_fields();
                     })()`);
+                    await delay(250);
+                    const matchUi = await cdp.evaluate(`(async () => {
+                        const api = window.kiri_api;
+                        const w = api.widgets.forid(${JSON.stringify(wid)});
+                        const threadBtn = [...document.querySelectorAll('#cam-ops-list div, .op, .draggable')]
+                            .find(el => el.innerText?.trim().toLowerCase() === 'thread' && el.offsetParent !== null);
+                        if (!threadBtn) return { error: 'thread op pill not found' };
+                        threadBtn.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+                        threadBtn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+                        threadBtn.click();
+                        await new Promise(r => setTimeout(r, 200));
+                        const matchBtn = [...document.querySelectorAll('button')]
+                            .find(b => b.innerText?.trim().toLowerCase() === 'match' && b.offsetParent !== null);
+                        if (!matchBtn) return { error: 'match button not visible' };
+                        matchBtn.click();
+                        const deadline = Date.now() + 30000;
+                        while (Date.now() < deadline) {
+                            const rec = api.conf.get().process.ops.find(o => o.type === 'thread');
+                            const list = rec?.cylinders?.[w.id];
+                            if (w.threadMesh && Array.isArray(list) && list.some(c => c.selected)) {
+                                return {
+                                    total: list.length,
+                                    selected: list.filter(c => c.selected),
+                                    unselected: list.filter(c => !c.selected)
+                                };
+                            }
+                            await new Promise(r => setTimeout(r, 150));
+                        }
+                        return { error: 'timed out waiting for threadMesh overlay' };
+                    })()`);
+                    assert.ok(!matchUi.error, matchUi.error);
+                    const matched = matchUi.selected;
+                    assert.equal(matched.length, 4, `expected 4 matched Ø5.0 holes (excluding Ø8.0), got ${matched.length}`);
+                    assert.equal(matchUi.unselected.length, 1, `expected 1 unselected Ø8.0 decoy hole, got ${matchUi.unselected.length}`);
+
                     await frameCamera(cdp, { x: 0, y: 0, z: 6, left: 0.25, up: 0.55, distance: 56 });
-                    const kmz = await exportKmz(cdp, '10-multi-hole-match-merge');
                     const selectShot = 'screenshots/10-multi-hole-match-merge-select.png';
                     await cdp.screenshot(path.join(outputDir, selectShot));
 
-                    await cdp.evaluate(`window.kiri_api.widgets.forid(${JSON.stringify(wid)}).selectFaces([])`);
+                    // Dismiss overlay, prepend drill op for the 4 matched holes, export & round-trip verify.
+                    await cdp.evaluate(`(() => {
+                        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
+                        const api = window.kiri_api;
+                        const rec = api.conf.get().process.ops.find(o => o.type === 'thread');
+                        api.conf.get().process.ops = [
+                            { type: 'drill', tool: 1014, spindle: 2000, rate: 250, down: 5, dwell: 0, lift: 1, thru: 0, mark: false, precision: 1, axis: '-', drills: { ${JSON.stringify(wid)}: ${JSON.stringify(matched.map(m => ({ x: m.x, y: m.y, z: 12, depth: 9, diam: 5.0, selected: true })))} } },
+                            rec
+                        ];
+                        api.conf.save();
+                        api.conf.update_fields();
+                    })()`);
+                    const kmz = await exportKmz(cdp, '10-multi-hole-match-merge');
+
                     await importKmzRoundTrip(cdp, kmz.kmzPath);
                     await cdp.evaluate(`window.kiri_api.widgets.all().forEach(w => w.selectFaces([]))`);
                     const { alerts } = await sliceAndPrepare(cdp);
@@ -1329,7 +1372,7 @@ async function main() {
                     opsBuilder: ({ wid, matched }) => [
                         { type: 'drill', tool: 1014, spindle: 2000, rate: 250, down: 5, dwell: 0, lift: 1, thru: 0, mark: false, precision: 1, axis: '-', drills: { [wid]: [{ x: 0, y: 0, z: 14, depth: 12, diam: 5.0, selected: true }] } },
                         { type: 'rough', tool: 1013, spindle: 3000, rate: 600, plunge: 200, down: 1.5, step: 0.45, leave: 0, leavez: 0, clear: true, voids: true, inside: true, top: false, flat: true, direction: 'climb', all: false, omitthru: true },
-                        baseThreadOp({ threadDepth: 5.5, bottomClear: 0.5, passes: 2, springPasses: 0, cylinders: { [wid]: matched.map(c => c.face) } }),
+                        baseThreadOp({ threadDepth: 5.5, bottomClear: 0.5, passes: 2, springPasses: 0, cylinders: { [wid]: matched } }),
                         // Post-thread non-thread endmill op crossing the active patch rim!
                         { type: 'level', tool: 1013, spindle: 3000, rate: 700, step: 0.5, down: 0.8, stock: false }
                     ],
@@ -1367,8 +1410,8 @@ async function main() {
                         window.kiri_api.conf.save();
                     })()`);
 
-                    const small = (await detectCylinderRoots(cdp, wid, [{ diam: 3.3, interior: true }], 0.15))[0];
-                    const large = (await detectCylinderRoots(cdp, wid, [{ diam: 6.8, interior: true }], 0.15))[0];
+                    const small = (await detectCylinders(cdp, wid, [{ diam: 3.3, interior: true }], 0.15))[0];
+                    const large = (await detectCylinders(cdp, wid, [{ diam: 6.8, interior: true }], 0.15))[0];
 
                     // Run 4 guard checks sequentially in real browser worker!
                     const runGuard = async (op) => {
@@ -1384,10 +1427,10 @@ async function main() {
                         return { alerts, stats };
                     };
 
-                    const oversized = await runGuard(baseThreadOp({ tool: 1007, metricPreset: 'M4x0.7', cylinders: { [wid]: [small.face] } }));
-                    const pitchMismatch = await runGuard(baseThreadOp({ tool: 1009, metricPreset: 'M8x1.25', cylinders: { [wid]: [large.face] } }));
-                    const wrongTool = await runGuard(baseThreadOp({ tool: 1000, metricPreset: 'M8x1.25', allowAnyTool: false, cylinders: { [wid]: [large.face] } }));
-                    const shortReach = await runGuard(baseThreadOp({ tool: 1012, metricPreset: 'M8x1.25', passes: 1, springPasses: 0, cylinders: { [wid]: [large.face] } }));
+                    const oversized = await runGuard(baseThreadOp({ tool: 1007, metricPreset: 'M4x0.7', cylinders: { [wid]: [small] } }));
+                    const pitchMismatch = await runGuard(baseThreadOp({ tool: 1009, metricPreset: 'M8x1.25', cylinders: { [wid]: [large] } }));
+                    const wrongTool = await runGuard(baseThreadOp({ tool: 1000, metricPreset: 'M8x1.25', allowAnyTool: false, cylinders: { [wid]: [large] } }));
+                    const shortReach = await runGuard(baseThreadOp({ tool: 1012, metricPreset: 'M8x1.25', passes: 1, springPasses: 0, cylinders: { [wid]: [large] } }));
 
                     assert.ok(oversized.alerts.some(a => a.includes('does not fit')), `missing oversized alert: ${oversized.alerts}`);
                     assert.equal(oversized.stats.g3Count, 0);
@@ -1401,7 +1444,7 @@ async function main() {
                     // Re-trigger oversized op so the saved workspace & screenshot show a live guard alert toast!
                     await cdp.evaluate(`(() => {
                         const api = window.kiri_api;
-                        api.conf.get().process.ops = [${JSON.stringify(baseThreadOp({ tool: 1007, metricPreset: 'M4x0.7', cylinders: { [wid]: [small.face] } }))}];
+                        api.conf.get().process.ops = [${JSON.stringify(baseThreadOp({ tool: 1007, metricPreset: 'M4x0.7', cylinders: { [wid]: [small] } }))}];
                         api.conf.save();
                         api.alerts.update(true);
                     })()`);
@@ -1446,7 +1489,7 @@ async function main() {
                     cylTargets: [{ diam: 5.0, interior: true }],
                     opsBuilder: ({ wid, matched }) => [
                         { type: 'drill', tool: 1014, spindle: 2000, rate: 250, down: 5, dwell: 0, lift: 1, thru: 0, mark: false, precision: 1, axis: '-', drills: { [wid]: [{ x: 6, y: -4, z: 14, depth: 10, diam: 5.0, selected: true }] } },
-                        baseThreadOp({ passes: 2, springPasses: 0, cylinders: { [wid]: matched.map(c => c.face) } })
+                        baseThreadOp({ passes: 2, springPasses: 0, cylinders: { [wid]: matched } })
                     ],
                     previewCamera: { x: 6, y: -4, z: 9, left: 0.65, up: 0.70, distance: 34 },
                     animCamera: { x: 6, y: -4, z: 8.5, left: 0.55, up: 0.62, distance: 19 },
@@ -1494,7 +1537,7 @@ async function main() {
                     cylTargets: [{ diam: 5.0, interior: true }],
                     opsBuilder: ({ wid, matched }) => [
                         { type: 'index', degrees: 0, absolute: true },
-                        baseThreadOp({ passes: 1, springPasses: 0, bottomClear: 0.5, cylinders: { [wid]: matched.map(c => c.face) } })
+                        baseThreadOp({ passes: 1, springPasses: 0, bottomClear: 0.5, cylinders: { [wid]: matched } })
                     ],
                     previewCamera: { x: 0, y: 0, z: 4, left: 0.65, up: 0.72, distance: 46 },
                     animCamera: { x: 0, y: 0, z: 6, left: 0.65, up: 0.72, distance: 42 },

@@ -461,13 +461,61 @@ export class OpThread extends CamOp {
         }
 
         const rawSelection = op.cylinders?.[widget.id] ?? [];
-        const faceRoots = rawSelection.faces ? rawSelection.faces : rawSelection;
-        if (!Array.isArray(faceRoots) || !faceRoots.length) {
+        const entries = rawSelection.faces ? rawSelection.faces : rawSelection;
+        if (!Array.isArray(entries) || !entries.length) {
             // Only warn when no widget in the entire op has selected cylinders, avoiding
             // spurious alerts on unrelated parts in multi-widget jobs.
             const hasAnyWidgetSelection = Object.values(op.cylinders || {}).some(entry => {
-                const faces = entry?.faces ? entry.faces : entry;
-                return Array.isArray(faces) && faces.length > 0;
+                const list = entry?.faces ? entry.faces : entry;
+                if (!Array.isArray(list) || !list.length) return false;
+                return list.some(item =>
+                    item && typeof item === 'object' && Number.isFinite(item.diam)
+                        ? item.selected !== false
+                        : (typeof item === 'number' || (typeof item === 'string' && item.trim() !== '' && Number.isFinite(Number(item))))
+                );
+            });
+            if (!hasAnyWidgetSelection) {
+                warn('no cylinders selected for threading');
+            }
+            return;
+        }
+
+        // Accept both slice-based cylinder descriptor objects (preferred, immune to
+        // mesh tessellation imperfections) and legacy numeric face IDs (backwards
+        // compatible with older .kmz workspaces and face-based tests).
+        const resolvedCylinders = [];
+        for (const entry of entries) {
+            if (entry && typeof entry === 'object' && Number.isFinite(entry.diam)) {
+                if (entry.selected === false) {
+                    continue;
+                }
+                const interior = entry.interior !== false;
+                const depth = Math.max(0, Number(entry.depth || 0));
+                const zmax = Number(entry.z);
+                const zmin = zmax - depth;
+                const center = newPoint(Number(entry.x), Number(entry.y), zmax - depth / 2);
+                const featureKey = `${interior ? 'I' : 'E'}:${center.x.toFixed(3)},${center.y.toFixed(3)},${zmax.toFixed(3)}`;
+                resolvedCylinders.push({ zmin, zmax, diam: Number(entry.diam), center, interior, featureKey });
+            } else if (typeof entry === 'number' || (typeof entry === 'string' && entry.trim() !== '' && Number.isFinite(Number(entry)))) {
+                const faceId = Number(entry);
+                try {
+                    const cyl = cylinder_poly_find(widget, faceId);
+                    resolvedCylinders.push({ ...cyl, featureKey: String(faceId) });
+                } catch (error) {
+                    warn(`skipped invalid cylinder face ${faceId}: ${error}`);
+                }
+            }
+        }
+
+        if (!resolvedCylinders.length) {
+            const hasAnyWidgetSelection = Object.values(op.cylinders || {}).some(entry => {
+                const list = entry?.faces ? entry.faces : entry;
+                if (!Array.isArray(list) || !list.length) return false;
+                return list.some(item =>
+                    item && typeof item === 'object' && Number.isFinite(item.diam)
+                        ? item.selected !== false
+                        : (typeof item === 'number' || (typeof item === 'string' && item.trim() !== '' && Number.isFinite(Number(item))))
+                );
             });
             if (!hasAnyWidgetSelection) {
                 warn('no cylinders selected for threading');
@@ -485,17 +533,9 @@ export class OpThread extends CamOp {
 
         const previewPolys = [];
 
-        for (let i = 0; i < faceRoots.length; i++) {
-            const faceId = faceRoots[i];
-            let cylinder;
-            try {
-                cylinder = cylinder_poly_find(widget, faceId);
-            } catch (error) {
-                warn(`skipped invalid cylinder face ${faceId}: ${error}`);
-                continue;
-            }
-
-            const { zmin, zmax, diam: wallDiam, center, interior } = cylinder;
+        for (let i = 0; i < resolvedCylinders.length; i++) {
+            const cylinder = resolvedCylinders[i];
+            const { zmin, zmax, diam: wallDiam, center, interior, featureKey } = cylinder;
             const spec = resolveThreadSpec(op, interior, tool);
             const { preset, pitch, radialDepth } = spec;
 
@@ -679,7 +719,7 @@ export class OpThread extends CamOp {
                 })
                 : [null];
 
-            const featureId = `${widget.id}:${faceId}`;
+            const featureId = `${widget.id}:${featureKey}`;
             const jobPasses = [];
 
             for (const zone of baseZones) {
@@ -780,7 +820,7 @@ export class OpThread extends CamOp {
                 });
             }
 
-            progress((i + 1) / faceRoots.length, 'Thread milling');
+            progress((i + 1) / resolvedCylinders.length, 'Thread milling');
         }
 
         const slice = newSlice(0);

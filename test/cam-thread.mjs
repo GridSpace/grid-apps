@@ -654,4 +654,149 @@ Instance.setup();
     bossManager.dispose();
 }
 
+// =========================================================================
+// 5. Descriptor inputs, legacy compatibility, and slice-based detection
+// =========================================================================
+console.log('5) Testing OpThread descriptor objects & thread_cylinders()...');
+{
+    // 5a. OpThread accepts slice-based descriptor objects (skipping selected=false)
+    // without calling cylinder_poly_find, and still accepts legacy face IDs.
+    cylinderRegistry = new Map();
+    const widget = { id: 'w_desc' };
+    const descAlerts = [];
+    const state = {
+        settings: baseSettings,
+        widget,
+        color: 0x00ff00,
+        alerts: descAlerts,
+        alert(msg) { descAlerts.push(msg); },
+        addSlices() {},
+        updateToolDiams() {}
+    };
+    const descOp = {
+        type: 'thread', tool: 1007, standard: 'metric', metricPreset: 'M6x1.0',
+        refDiam: 'minor', pitchOffset: 0, hand: 'right', direction: 'climb',
+        passes: 1, stepMode: 'constant-area', springPasses: 0,
+        fromTop: false, topOffset: 0, threadDepth: 0, bottomClear: 0.5, thru: 0,
+        spindle: 2000, feed: 600, rate: 200, feedComp: true, allowAnyTool: false,
+        cylinders: {
+            w_desc: [
+                { x: -10, y: 0, z: 14, depth: 10, diam: 5.0, area: Math.PI * 6.25, interior: true, selected: true },
+                { x: 0, y: 0, z: 14, depth: 10, diam: 5.0, area: Math.PI * 6.25, interior: true, selected: false },
+                { x: 10, y: 0, z: 14, depth: 10, diam: 8.0, area: Math.PI * 16, interior: false, selected: true }
+            ]
+        }
+    };
+    const opInst = new OpThread(state, descOp);
+    await opInst.slice(() => {});
+    // Note: M8 external boss skips against M6 preset tolerance (PR #548 preset guard),
+    // so check M6 internal hole succeeds and selected=false descriptor is ignored.
+    assert.equal(opInst.threadJobs.length, 1, 'only selected matching M6 internal descriptor generates a job');
+    assert.equal(opInst.threadJobs[0].interior, true);
+
+    // 5b. Real slice-based thread_cylinders() tests using cam_slicer + manifold-3d
+    const { newLine } = await import('../src/geo/line.js');
+    const { polygons: POLY } = await import('../src/geo/polygons.js');
+    const geoSlicer = await import('../src/geo/slicer.js');
+    const { newSlice } = await import('../src/kiri/core/slice.js');
+    const slicerMod = await loadVmModule('src/kiri/mode/cam/work/slicer-cam.js', {
+        '../../../../geo/base.js': { util },
+        '../../../core/codec.js': { decode: x => x, decodePointArray: x => x },
+        '../../../../geo/line.js': { newLine },
+        '../../../../geo/point.js': { newPoint },
+        '../../../core/slice.js': { newSlice },
+        '../../../../geo/polygons.js': { polygons: POLY },
+        '../../../../geo/slicer.js': geoSlicer
+    });
+    const sliceMod = await loadVmModule('src/kiri/mode/cam/work/slice.js', {
+        './init-work.js': { CAM: { surface_prep() {} } },
+        '../../../../geo/line.js': { newLine },
+        '../../../../geo/point.js': { newPoint },
+        '../../../../geo/polygon.js': { newPolygon },
+        '../core/ops.js': { ops: {} },
+        '../../../../geo/polygons.js': { polygons: POLY },
+        '../../../core/slice.js': { setSliceTracker() {} },
+        './slicer-cam.js': { Slicer: slicerMod.Slicer },
+        '../core/tool.js': { Tool },
+        '../../../../geo/base.js': { util },
+        '../core/vars.js': { resolveOpsForRun: ops => ops }
+    });
+
+    const extractFlatVerts = (solid) => {
+        const raw = solid.getMesh();
+        const { vertProperties, triVerts, numProp } = raw;
+        const out = new Float32Array(triVerts.length * 3);
+        for (let i = 0; i < triVerts.length; i++) {
+            const vi = triVerts[i] * numProp;
+            out[i * 3] = vertProperties[vi];
+            out[i * 3 + 1] = vertProperties[vi + 1];
+            out[i * 3 + 2] = vertProperties[vi + 2];
+        }
+        return out;
+    };
+    const makeShimWidget = (verts) => ({
+        getGeoVertices: () => verts,
+        async shadowAt() { return []; },
+        track: { top: 14, indexed: false, indexRad: 0, box: { d: 14 } }
+    });
+
+    // Imperfect hole-wall mesh: perturb intermediate Z rings slightly (simulating CAD tessellation
+    // where triangles span 3 distinct Z values and |normal.z| ~ 0.02, breaking findCylinderSurface).
+    {
+        const block = Instance.Manifold.cube([24, 24, 14], true).translate(0, 0, 7);
+        const bore = Instance.Manifold.cylinder(11, 2.5, 2.5, 48, false).translate(0, 0, 4);
+        const part = Instance.Manifold.difference(block, bore).refine(3);
+        const verts = extractFlatVerts(part);
+        for (let i = 0; i < verts.length; i += 3) {
+            const x = verts[i], y = verts[i + 1], z = verts[i + 2];
+            const r = Math.hypot(x, y);
+            if (Math.abs(r - 2.5) < 0.05 && z > 4.5 && z < 13.5) {
+                const angle = Math.atan2(y, x);
+                verts[i + 2] = z + 0.06 * Math.sin(angle * 3);
+                const radialScale = (2.5 + 0.004 * Math.cos(angle * 5)) / r;
+                verts[i] = x * radialScale;
+                verts[i + 1] = y * radialScale;
+            }
+        }
+        const detected = await sliceMod.thread_cylinders(baseSettings, makeShimWidget(verts), { precision: 1 });
+        const hole = detected.find(c => c.interior && Math.abs(c.diam - 5.0) < 0.15);
+        assert.ok(hole, `expected imperfect Ø5.0 hole to be detected, got: ${JSON.stringify(detected)}`);
+        assertClose(hole.diam, 5.0, 'imperfect hole diam', 0.1);
+        assertClose(hole.z, 14.0, 'imperfect hole top Z', 0.05);
+        assertClose(hole.depth, 10.0, 'imperfect hole depth', 0.15);
+        bore.delete(); block.delete(); part.delete();
+    }
+
+    // Stepped counterbore with shallow chamfer mouth (wafer < 0.1 mm must be filtered out).
+    {
+        const block = Instance.Manifold.cube([26, 26, 14], true).translate(0, 0, 7);
+        const cbore = Instance.Manifold.cylinder(4.5, 5.0, 5.0, 48, false).translate(0, 0, 10);
+        const bore = Instance.Manifold.cylinder(9.0, 2.5, 2.5, 48, false).translate(0, 0, 2);
+        const chamfer = Instance.Manifold.cylinder(0.6, 5.0, 5.6, 48, false).translate(0, 0, 13.45);
+        const part = Instance.Manifold.difference(Instance.Manifold.difference(Instance.Manifold.difference(block, cbore), bore), chamfer);
+        const detected = await sliceMod.thread_cylinders(baseSettings, makeShimWidget(extractFlatVerts(part)), { precision: 1 });
+        assert.ok(detected.every(c => c.depth >= 0.1), `wafer leaked into detected cylinders: ${JSON.stringify(detected)}`);
+        const upper = detected.find(c => c.interior && Math.abs(c.diam - 10.0) < 0.25);
+        const lower = detected.find(c => c.interior && Math.abs(c.diam - 5.0) < 0.2);
+        assert.ok(upper && lower, `expected both counterbore and bore, got: ${JSON.stringify(detected)}`);
+        assert.ok(upper.z > lower.z + 2.0, 'counterbore sits above lower bore');
+        block.delete(); cbore.delete(); bore.delete(); chamfer.delete(); part.delete();
+    }
+
+    // Concentric hollow boss (internal Ø5.0 hole inside external Ø10.0 boss on a base plate).
+    {
+        const plate = Instance.Manifold.cube([30, 30, 4], true).translate(0, 0, 2);
+        const boss = Instance.Manifold.cylinder(10, 5.0, 5.0, 48, false).translate(0, 0, 4);
+        const bore = Instance.Manifold.cylinder(12, 2.5, 2.5, 48, false).translate(0, 0, 3);
+        const part = Instance.Manifold.difference(Instance.Manifold.union(plate, boss), bore);
+        const detected = await sliceMod.thread_cylinders(baseSettings, makeShimWidget(extractFlatVerts(part)), { precision: 1 });
+        const inner = detected.find(c => c.interior && Math.abs(c.diam - 5.0) < 0.2);
+        const outer = detected.find(c => !c.interior && Math.abs(c.diam - 10.0) < 0.25);
+        assert.ok(inner && outer, `expected separate internal hole and external boss, got: ${JSON.stringify(detected)}`);
+        assertClose(outer.depth, 10.0, 'external boss height', 0.15);
+        assertClose(inner.z, 14.0, 'hollow boss bore top Z', 0.05);
+        plate.delete(); boss.delete(); bore.delete(); part.delete();
+    }
+}
+
 console.log('ALL THREADING TESTS PASSED!');

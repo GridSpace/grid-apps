@@ -82,6 +82,22 @@ function holes(indiv, rec, onProgress, onDone) {
     })
 };
 
+function threadCylinders(rec, onProgress, onDone, index) {
+    api.client.sync();
+    const settings = api.conf.get();
+    return new Promise((resolve) => {
+        api.client.send("cam_thread_cylinders", { settings, rec, index }, output => {
+            const out = codec.decode(output);
+            if (out.progress != undefined) {
+                onProgress?.(out.progress, out.msg);
+            } else {
+                onDone?.(out);
+                resolve(out);
+            }
+        });
+    });
+}
+
 function cylinderToggle(widget, face, onDone) {
     let cyls = widget._cylinders = widget._cylinders || {};
     for (let [root, faces] of Object.entries(cyls)) {
@@ -113,28 +129,21 @@ function cylinderFind(widget, face, onDone) {
 }
 
 /**
- * Select and highlight every cylinder on a widget matching the given
- * { diam, interior } target templates within tolerance (in mm).
+ * Detect and return every threadable cylinder on a widget matching the given
+ * { diam, interior } target templates within tolerance (in mm) using the
+ * slice-based cylinder detector shared in approach with Drill holes().
  */
 function cylinderMatch(widget, targets, tolerance, onDone) {
-    let cyls = widget._cylinders = widget._cylinders || {};
-    api.client.send("cam_cylinder_match", { id: widget.id, targets, tolerance }, (res) => {
+    const settings = api.conf.get();
+    api.client.send("cam_cylinder_match", { id: widget.id, targets, tolerance, settings }, (res) => {
         if (Array.isArray(res)) {
-            for (const entry of res) {
-                const root = entry.face;
-                const alreadyIncluded = Object.values(cyls).some(group => group.contains(root));
-                if (!alreadyIncluded && entry.faces?.length) {
-                    cyls[root] = entry.faces;
-                }
-            }
-            CAM.cylinder_show(widget);
             onDone({
-                faces: Object.keys(cyls).map(v => parseInt(v)),
-                count: Object.keys(cyls).length
+                cylinders: res,
+                count: res.length
             });
             return;
         }
-        onDone({ faces: Object.keys(cyls).map(v => parseInt(v)), count: Object.keys(cyls).length, error: res?.error });
+        onDone({ cylinders: [], count: 0, error: res?.error });
     });
 }
 
@@ -155,5 +164,6 @@ export const CAM = {
     surface_clear,
     traces,
     traces_clear,
-    holes
+    holes,
+    threadCylinders
 };

@@ -153,8 +153,10 @@ Key capabilities include:
 
 #### Selecting Cylinders
 
-- **select** — Click cylindrical hole walls or external boss walls on the model to add or toggle them for threading.
-- **match** — Automatically selects all cylinders on the model matching the diameter and internal/external orientation of already-selected cylinders. When no cylinders are selected yet, **match** selects cylinders matching the active preset diameter.
+Thread milling uses Kiri:Moto's horizontal Z-slice circular cylinder detector (the same slicing approach used by [Drill](#drill)), which handles real-world CAD mesh tessellation imperfections without requiring idealized vertical-wall triangles.
+
+- **select** — Opens clickable 3D cylinder overlays across the part (red = selected, green = internal hole, cyan = external boss). Click any cylinder to toggle it for threading.
+- **match** — Automatically selects all cylinders on the model matching the diameter and internal/external orientation of already-selected cylinders. When no cylinders are selected yet, **match** selects cylinders matching the active preset diameter and highlights them in the overlay for review.
 
 #### Parameters
 

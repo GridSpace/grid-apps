@@ -795,20 +795,32 @@ describe('High — Export, UI State, Surface Perf, Upgrade, Animation, & Coordin
         );
     });
 
-    test('6a: cl-thread match without select must clear highlights on threadDone and isolate ops', async () => {
-        // Bug: threadDone() returns early when threadOn is false, leaving widget._cylinders and highlights stuck
-        // and contaminating subsequent Thread ops' match selections.
-        const widget = {
-            id: 'w1',
-            _cylinders: undefined,
-            selectedFaces: [],
-            selectFaces(faces) {
-                this.selectedFaces = faces;
-            }
+    test('6a: cl-thread match without select must clear overlays on threadDone and isolate ops', async () => {
+        const makeWidget = () => {
+            const added = [];
+            const meshChildren = [];
+            const w = {
+                id: 'w1',
+                threadMesh: null,
+                adds: Object.assign(added, {
+                    remove(item) {
+                        const idx = this.indexOf(item);
+                        if (idx >= 0) this.splice(idx, 1);
+                    }
+                }),
+                mesh: {
+                    widget: null,
+                    add(child) { child.parent = this; meshChildren.push(child); },
+                    remove(child) { const idx = meshChildren.indexOf(child); if (idx >= 0) meshChildren.splice(idx, 1); }
+                }
+            };
+            w.mesh.widget = w;
+            return w;
         };
+        const widget = makeWidget();
         const catalog = [
-            { face: 10, faces: [10, 11], diam: 5.0, interior: true },
-            { face: 20, faces: [20, 21], diam: 6.8, interior: true }
+            { x: -5, y: 0, z: 12, depth: 8, area: Math.PI * 6.25, diam: 5.0, interior: true, selected: false },
+            { x: 5, y: 0, z: 12, depth: 8, area: Math.PI * 11.56, diam: 6.8, interior: true, selected: false }
         ];
         const env = {
             poppedRec: createThreadOpRecord({ metricPreset: 'M6x1.0', cylinders: {} }),
@@ -816,22 +828,20 @@ describe('High — Export, UI State, Surface Perf, Upgrade, Animation, & Coordin
         };
         const api = {
             conf: { save() {}, get: () => ({ controller: { units: 'mm' } }) },
-            show: { alert() { return 1; } },
+            show: { alert() { return 1; }, progress() {} },
             hide: { alert() {} },
-            widgets: { all: () => [widget], forid: id => (id === 'w1' ? widget : null) },
+            widgets: {
+                all: () => [widget],
+                for: fn => [widget].forEach(fn),
+                forid: id => (id === 'w1' ? widget : null),
+                setOpacity() {}
+            },
             feature: {},
             client: {
                 sync() {},
                 send(cmd, payload, cb) {
-                    if (cmd === 'cam_surfaces') return cb({});
-                    if (cmd === 'cam_cylinder_find') {
-                        return cb(catalog.find(c => c.faces.includes(payload.face)) || { error: 'not found' });
-                    }
-                    if (cmd === 'cam_cylinder_match') {
-                        const hits = catalog.filter(c =>
-                            payload.targets.some(t => Math.abs(t.diam - c.diam) <= payload.tolerance && (t.interior === null || t.interior === c.interior))
-                        );
-                        return cb(hits);
+                    if (cmd === 'cam_thread_cylinders') {
+                        return cb([{ id: 'w1', cylinders: catalog.map(c => ({ ...c })), shadowed: false }]);
                     }
                     return cb({});
                 }
@@ -848,48 +858,60 @@ describe('High — Export, UI State, Surface Perf, Upgrade, Animation, & Coordin
             '../core/threads.js': threads
         });
 
-        // Match Op 1 (M6x1.0 -> face 10) without entering select mode.
+        // Match Op 1 (M6x1.0 -> Ø5.0) without entering select mode first.
         await clThreadMod.selectMatchingThreads();
-        assert.deepEqual(env.poppedRec.cylinders.w1, [10]);
+        assert.deepEqual(env.poppedRec.cylinders.w1.filter(c => c.selected).map(c => c.diam), [5.0]);
+        assert.ok(widget.threadMesh, 'match must display clickable InstancedMesh overlay');
         clThreadMod.threadDone();
-        assert.equal(widget.selectedFaces.length, 0, 'highlights must clear on threadDone even after match-only workflow');
+        assert.equal(widget.threadMesh, null, 'overlay must clear on threadDone even after match-only workflow');
+        assert.equal(widget.adds.length, 0, 'threadMesh must be removed from widget.adds on threadDone');
 
-        // Switch to Op 2 (M8x1.25 -> face 20) and click match.
+        // Switch to Op 2 (M8x1.25 -> Ø6.8) and click match.
         env.poppedRec = createThreadOpRecord({ metricPreset: 'M8x1.25', cylinders: {} });
         await clThreadMod.selectMatchingThreads();
         assert.deepEqual(
-            env.poppedRec.cylinders.w1,
-            [20],
-            `Op 2 match must not inherit Op 1 cylinders from stale widget._cylinders, got ${JSON.stringify(env.poppedRec.cylinders.w1)}`
+            env.poppedRec.cylinders.w1.filter(c => c.selected).map(c => c.diam),
+            [6.8],
+            'Op 2 match must not inherit Op 1 selections'
         );
+        clThreadMod.threadDone();
     });
 
     test('6b: cl-thread must persist selections with api.conf.save and guard null intersections', async () => {
         let saveCount = 0;
+        const added = [];
         const widget = {
             id: 'w1',
-            selectedFaces: [],
-            selectFaces(faces) {
-                this.selectedFaces = faces;
-            }
+            threadMesh: null,
+            adds: Object.assign(added, {
+                remove(item) {
+                    const idx = this.indexOf(item);
+                    if (idx >= 0) this.splice(idx, 1);
+                }
+            }),
+            mesh: { widget: null, add(child) { child.parent = this; }, remove() {} }
         };
-        const entry = { face: 10, faces: [10, 11], diam: 5.0, interior: true };
+        widget.mesh.widget = widget;
+        const entry = { x: 0, y: 0, z: 12, depth: 8, area: Math.PI * 6.25, diam: 5.0, interior: true, selected: false };
         const env = {
             poppedRec: createThreadOpRecord({ metricPreset: 'M6x1.0', cylinders: {} }),
             hoveredOp: { classList: { add() {}, remove() {} } }
         };
         const api = {
             conf: { save() { saveCount++; }, get: () => ({ controller: { units: 'mm' } }) },
-            show: { alert() { return 1; } },
+            show: { alert() { return 1; }, progress() {} },
             hide: { alert() {} },
-            widgets: { all: () => [widget], forid: id => (id === 'w1' ? widget : null) },
+            widgets: {
+                all: () => [widget],
+                for: fn => [widget].forEach(fn),
+                forid: id => (id === 'w1' ? widget : null),
+                setOpacity() {}
+            },
             feature: {},
             client: {
                 sync() {},
                 send(cmd, payload, cb) {
-                    if (cmd === 'cam_surfaces') return cb({});
-                    if (cmd === 'cam_cylinder_match') return cb([entry]);
-                    if (cmd === 'cam_cylinder_find') return cb(entry);
+                    if (cmd === 'cam_thread_cylinders') return cb([{ id: 'w1', cylinders: [{ ...entry }], shadowed: false }]);
                     return cb({});
                 }
             }
@@ -907,31 +929,18 @@ describe('High — Export, UI State, Surface Perf, Upgrade, Animation, & Coordin
 
         await clThreadMod.selectMatchingThreads();
         assert.ok(saveCount >= 1, 'selectMatchingThreads must call api.conf.save() to persist selections');
-
-        // Also verify reopening selectThread after match does not toggle matched faces OFF,
-        // and clicking empty space (null intersection) does not throw.
-        clThreadMod.selectThread();
         assert.doesNotThrow(
-            () => api.feature.on_mouse_up(null),
-            'on_mouse_up must safely ignore empty-space clicks with null intersection'
+            () => clThreadMod.selectThreadHoverUp(null),
+            'selectThreadHoverUp must safely ignore empty-space clicks with null intersection'
         );
+        clThreadMod.selectThreadHoverUp({ instanceId: 0, object: widget.threadMesh });
+        assert.ok(saveCount >= 2, 'toggling a cylinder must call api.conf.save()');
+        assert.equal(env.poppedRec.cylinders.w1[0].selected, false);
         clThreadMod.threadDone();
     });
 
-    test('7: cylinder_find_matching must mark connected non-circular vertical walls visited once', async () => {
-        // Bug: slice.js only marks the single thrown faceId visited when cylinder_poly_find throws
-        // "faces must be circular", triggering O(N^2) full-mesh vertex unrolling + cam_slicer instantiation.
-        const wallFaceCount = 200;
-        const faceData = new Float32Array(wallFaceCount * 6);
-        const connectedFaces = Array.from({ length: wallFaceCount }, (_, idx) => idx);
-        // Leave normals at (0, 0, 0) so every face passes |normalZ| <= 1e-4.
-        for (let i = 0; i < wallFaceCount; i++) {
-            faceData[i * 6] = 1;
-        }
-        const dummyVerts = new Float32Array(wallFaceCount * 9);
-        let findCylinderCalls = 0;
-        let getGeoVerticesCalls = 0;
-
+    test('7: cylinder_find_matching must reject non-circular vertical walls via a single slicer pass', async () => {
+        let sliceCalls = 0;
         const sliceMod = await loadVmModule('src/kiri/mode/cam/work/slice.js', {
             './init-work.js': { CAM: { surface_prep() {} } },
             '../../../../geo/line.js': { newLine: () => ({}) },
@@ -942,14 +951,23 @@ describe('High — Export, UI State, Surface Perf, Upgrade, Animation, & Coordin
             '../../../core/slice.js': { setSliceTracker() {} },
             './slicer-cam.js': {
                 Slicer: class MockSlicer {
-                    sliceZ() {
-                        return {
-                            polys: [{
-                                circularity: () => 0.5, // forces "faces must be circular" throw
-                                area: () => 10,
-                                calcCircleCenter: () => newPoint(0, 0, 0)
-                            }]
+                    constructor() {
+                        this.zFlat = { '0.00': 100, '10.00': 100 };
+                        this.bounds = { min: { z: 0 }, max: { z: 10 } };
+                    }
+                    interval() { return [2, 4, 6, 8]; }
+                    async slice(zs, opts) {
+                        sliceCalls++;
+                        const square = {
+                            points: new Array(10).fill(0),
+                            circularity: () => 0.785, // square rejected before center fit
+                            area: () => 100,
+                            calcCircleCenter: () => newPoint(0, 0, 0),
+                            inner: []
                         };
+                        for (const z of zs) {
+                            opts.each({ z, tops: [square] });
+                        }
                     }
                 }
             },
@@ -958,24 +976,12 @@ describe('High — Export, UI State, Surface Perf, Upgrade, Animation, & Coordin
         });
 
         const fakeWidget = {
-            getGeoVertices() {
-                getGeoVerticesCalls++;
-                return dummyVerts;
-            },
-            tool: {
-                getIndex: () => ({ faces: faceData }),
-                findCylinderSurface() {
-                    findCylinderCalls++;
-                    return connectedFaces;
-                }
-            }
+            async shadowAt() { return []; },
+            track: { top: 10, indexed: false, indexRad: 0, box: { d: 10 } }
         };
-        const matches = sliceMod.cylinder_find_matching(fakeWidget, [{ diam: 5.0, interior: true }], 0.15);
+        const matches = await sliceMod.cylinder_find_matching(fakeWidget, [{ diam: 5.0, interior: true }], 0.15);
         assert.equal(matches.length, 0);
-        assert.ok(
-            findCylinderCalls <= 1 && getGeoVerticesCalls <= 2,
-            `expected O(1) visits per connected non-circular wall, got findCylinderSurface=${findCylinderCalls}, getGeoVertices=${getGeoVerticesCalls}`
-        );
+        assert.equal(sliceCalls, 1, `expected single horizontal slice pass, got ${sliceCalls}`);
     });
 
     test('8: conf.normalize must ensure legacy users get a valid threadmill tool for camThreadTool', () => {
@@ -1601,22 +1607,40 @@ describe('Medium — Accuracy, Edge Cases, Animation, & UI/Tool Polish', () => {
 
     test('14d: cl-thread selection alert must respect inch workspace units', async () => {
         const alertMessages = [];
-        const widget = { id: 'w1', selectFaces() {} };
+        const added = [];
+        const widget = {
+            id: 'w1',
+            threadMesh: null,
+            adds: Object.assign(added, {
+                remove(item) {
+                    const idx = this.indexOf(item);
+                    if (idx >= 0) this.splice(idx, 1);
+                }
+            }),
+            mesh: { widget: null, add(child) { child.parent = this; }, remove() {} }
+        };
+        widget.mesh.widget = widget;
         const env = {
             poppedRec: createThreadOpRecord({ cylinders: {} }),
             hoveredOp: { classList: { add() {}, remove() {} } }
         };
         const api = {
             conf: { save() {}, get: () => ({ controller: { units: 'in' } }) },
-            show: { alert(msg) { alertMessages.push(msg); return alertMessages.length; } },
+            show: { alert(msg) { alertMessages.push(msg); return alertMessages.length; }, progress() {} },
             hide: { alert() {} },
-            widgets: { all: () => [widget], forid: () => widget },
+            widgets: {
+                all: () => [widget],
+                for: fn => [widget].forEach(fn),
+                forid: () => widget,
+                setOpacity() {}
+            },
             feature: {},
             client: {
                 sync() {},
                 send(cmd, payload, cb) {
-                    if (cmd === 'cam_surfaces') return cb({});
-                    if (cmd === 'cam_cylinder_find') return cb({ faces: [10], diam: 6.35, interior: true });
+                    if (cmd === 'cam_thread_cylinders') {
+                        return cb([{ id: 'w1', cylinders: [{ x: 0, y: 0, z: 12, depth: 8, area: Math.PI * 3.175 * 3.175, diam: 6.35, interior: true, selected: false }], shadowed: false }]);
+                    }
                     return cb({});
                 }
             }
@@ -1631,13 +1655,14 @@ describe('Medium — Accuracy, Edge Cases, Animation, & UI/Tool Polish', () => {
             './init-ui.js': { clearPops() {}, env },
             '../core/threads.js': threads
         });
-        clThreadMod.selectThread();
-        api.feature.on_mouse_up({ face: { a: 30, b: 31, c: 32 }, object: { widget } });
+        await clThreadMod.selectThread();
+        clThreadMod.selectThreadHoverUp({ instanceId: 0, object: widget.threadMesh });
         const diamAlert = alertMessages.find(msg => msg.includes('selected '));
         assert.ok(
             diamAlert && diamAlert.includes('in') && !diamAlert.includes('mm'),
             `expected inch unit readout when controller.units === "in", got: "${diamAlert}"`
         );
+        clThreadMod.threadDone();
     });
 
     test('14e: export.js must flip G2<->G3 when ;; SCALE mirrors a single XY axis', () => {
