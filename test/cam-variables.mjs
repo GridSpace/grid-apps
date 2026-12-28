@@ -6,6 +6,10 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
 import {
+    FILTER_OPS,
+    OP_FIELD_META,
+    SCRIPT_OP_FIELDS,
+    TOOL_BEARING_OPS,
     analyzeGCodeLines,
     evalExportVarsForOp,
     evalOpNumeric,
@@ -709,6 +713,123 @@ const cam_export = await loadExportModule();
     assert.ok(!used.has('orphan_a'), 'disconnected orphan_a must remain unused');
     assert.ok(!used.has('orphan_b'), 'disconnected orphan_b must remain unused');
     assert.ok(!used.has('x'), 'filter object key "x:" must not mark variable "x" as used');
+}
+
+// 11. Bidirectional op & field parity between cl-ops.js and vars.js metadata
+{
+    const clOpsRaw = await readFile(new URL('../src/kiri/mode/cam/app/cl-ops.js', import.meta.url), 'utf8');
+    // Strip block and line comments so commented-out inputs (e.g., `// bridging:`) are ignored.
+    const clOpsClean = clOpsRaw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+
+    function extractCallArgs(source, openParenIdx) {
+        let depth = 0;
+        for (let i = openParenIdx; i < source.length; i++) {
+            if (source[i] === '(') depth++;
+            else if (source[i] === ')') {
+                depth--;
+                if (depth === 0) return source.slice(openParenIdx + 1, i);
+            }
+        }
+        return '';
+    }
+
+    // Collect `const alias = gcodeEditor(label, field)` declarations (default field is 'gcode').
+    const editorAliases = new Map();
+    for (const match of clOpsClean.matchAll(/const\s+(\w+)\s*=\s*gcodeEditor\(/g)) {
+        const args = extractCallArgs(clOpsClean, match.index + match[0].length - 1);
+        const fieldMatch = args.match(/,\s*['"]([^'"]+)['"]/);
+        editorAliases.set(match[1], fieldMatch ? fieldMatch[1] : 'gcode');
+    }
+
+    // Parse every `createPopOp('<type>', { ... }).inputs = { ... }` entry in cl-ops.js.
+    const opDefs = new Map();
+    const chunks = clOpsClean.split(/createPopOp\(/).slice(1);
+    for (const chunk of chunks) {
+        const typeMatch = chunk.match(/^\s*['"]([^'"]+)['"]/);
+        if (!typeMatch) continue;
+        const opType = typeMatch[1];
+        const [mapSection = '', inputsSection = ''] = chunk.split(/\.inputs\s*=/);
+
+        const numericFields = {};
+        for (const inpMatch of inputsSection.matchAll(/(\w+)\s*:\s*UC\.newInput\(/g)) {
+            const fieldName = inpMatch[1];
+            const args = extractCallArgs(inputsSection, inpMatch.index + inpMatch[0].length - 1);
+            const isOvZ = /,\s*ov_(?:top|bot)z\b/.test(args);
+            const type = /toDegsFloat/.test(args) ? 'degs' : /toInt/.test(args) ? 'int' : 'float';
+            const units = isOvZ || /\bunits\s*:\s*true\b/.test(args) || (/\bunits\b/.test(args) && !/\bunits\s*:\s*false\b/.test(args));
+            const boundMatch = args.match(/UC\.bound\(\s*([^,\s]+)\s*,\s*([^)\s]+)\s*\)/);
+            const spec = { type, units };
+            if (boundMatch) {
+                spec.min = Number(boundMatch[1]);
+                spec.max = Number(boundMatch[2]);
+            }
+            numericFields[fieldName] = spec;
+        }
+
+        const hasTool = /\btool\s*:\s*UC\.newSelect\([^)]*["']tools["']/.test(inputsSection);
+        const hasFilter = /\bfilter\s*:/.test(mapSection);
+
+        const scriptFields = [];
+        for (const btnMatch of inputsSection.matchAll(/UC\.newButton\([^,]+,\s*(gcodeEditor\([^)]*\)|(\w+))\s*\)/g)) {
+            let fieldName = null;
+            if (btnMatch[1].startsWith('gcodeEditor(')) {
+                const fieldMatch = btnMatch[1].match(/,\s*['"]([^'"]+)['"]/);
+                fieldName = fieldMatch ? fieldMatch[1] : 'gcode';
+            } else if (editorAliases.has(btnMatch[2])) {
+                fieldName = editorAliases.get(btnMatch[2]);
+            }
+            if (fieldName && fieldName !== 'filter') {
+                scriptFields.push(fieldName);
+            }
+        }
+
+        opDefs.set(opType, { numericFields, hasTool, hasFilter, scriptFields });
+    }
+
+    const NON_EXPR_OPS = new Set(['flip', '|']);
+    const uiOpTypes = new Set(opDefs.keys());
+
+    // 1. Every op in cl-ops.js is accounted for, and no stale ops exist in vars.js.
+    for (const opType of uiOpTypes) {
+        assert.ok(
+            opType in OP_FIELD_META || opType in SCRIPT_OP_FIELDS || FILTER_OPS.has(opType) || NON_EXPR_OPS.has(opType),
+            `CAM op "${opType}" from cl-ops.js is not accounted for in vars.js`
+        );
+    }
+    for (const opType of [...Object.keys(OP_FIELD_META), ...TOOL_BEARING_OPS, ...FILTER_OPS, ...Object.keys(SCRIPT_OP_FIELDS)]) {
+        assert.ok(uiOpTypes.has(opType), `vars.js references unknown CAM op "${opType}" not present in cl-ops.js`);
+    }
+
+    // 2. Numeric field names, types, units flags, and bounds match OP_FIELD_META bidirectionally.
+    const expectedNumericOps = [...opDefs.entries()]
+        .filter(([, def]) => Object.keys(def.numericFields).length > 0)
+        .map(([opType]) => opType)
+        .sort();
+    assert.deepEqual(Object.keys(OP_FIELD_META).sort(), expectedNumericOps, 'OP_FIELD_META op keys must match cl-ops.js');
+    for (const opType of expectedNumericOps) {
+        assert.deepEqual(
+            OP_FIELD_META[opType],
+            opDefs.get(opType).numericFields,
+            `OP_FIELD_META["${opType}"] must match cl-ops.js UC.newInput definitions`
+        );
+    }
+
+    // 3. TOOL_BEARING_OPS matches ops with a `tool` selector.
+    const expectedToolOps = [...opDefs.entries()].filter(([, def]) => def.hasTool).map(([opType]) => opType).sort();
+    assert.deepEqual([...TOOL_BEARING_OPS].sort(), expectedToolOps, 'TOOL_BEARING_OPS must match cl-ops.js');
+
+    // 4. FILTER_OPS matches ops with a `filter` entry in their createPopOp map.
+    const expectedFilterOps = [...opDefs.entries()].filter(([, def]) => def.hasFilter).map(([opType]) => opType).sort();
+    assert.deepEqual([...FILTER_OPS].sort(), expectedFilterOps, 'FILTER_OPS must match cl-ops.js');
+
+    // 5. SCRIPT_OP_FIELDS matches ops and field names wired to non-filter gcodeEditor() buttons.
+    const expectedScriptOps = {};
+    for (const [opType, def] of opDefs.entries()) {
+        if (def.scriptFields.length) {
+            expectedScriptOps[opType] = def.scriptFields;
+        }
+    }
+    assert.deepEqual(SCRIPT_OP_FIELDS, expectedScriptOps, 'SCRIPT_OP_FIELDS must match cl-ops.js');
 }
 
 console.log('cam-variables: PASS');

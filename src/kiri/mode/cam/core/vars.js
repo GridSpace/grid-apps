@@ -158,6 +158,19 @@ export const TOOL_BEARING_OPS = new Set([
     'area',
 ]);
 
+// Operations that expose a JavaScript `filter` box (`box` / `slices(slice, index)`).
+export const FILTER_OPS = new Set([
+    'contour',
+    'lathe',
+]);
+
+// Operations that expose editable G-code macro script fields.
+export const SCRIPT_OP_FIELDS = Object.freeze({
+    gcode: Object.freeze(['gcode']),
+    'laser on': Object.freeze(['enable', 'on', 'off']),
+    'laser off': Object.freeze(['disable']),
+});
+
 // Metadata for every numeric field on every CAM operation.
 // `type`: 'int' | 'float' | 'degs'
 // `units`: whether the field scales from active workspace units to internal mm before slicing.
@@ -252,7 +265,7 @@ export const OP_FIELD_META = Object.freeze({
         spindle: { type: 'int', units: false },
         rate: { type: 'int', units: true },
         feed: { type: 'int', units: true },
-        down: { type: 'float', units: true, min: 0, max: Infinity },
+        down: { type: 'float', units: true },
         dwell: { type: 'float', units: false },
         lift: { type: 'float', units: true },
         offset: { type: 'float', units: true },
@@ -262,7 +275,7 @@ export const OP_FIELD_META = Object.freeze({
         spindle: { type: 'int', units: false },
         rate: { type: 'float', units: true },
         feed: { type: 'float', units: true },
-        down: { type: 'float', units: true, min: 0, max: Infinity },
+        down: { type: 'float', units: true },
         startAng: { type: 'degs', units: false, min: -360, max: 360 },
         offOver: { type: 'float', units: true, min: 0, max: Infinity },
         entryOffset: { type: 'float', units: true },
@@ -1605,7 +1618,7 @@ export function getUsedVariableNames(settings) {
         }
 
         // 2. JavaScript contour / lathe filter box or slices() callback.
-        if ((op.type === 'contour' || op.type === 'lathe') && op.filter) {
+        if (FILTER_OPS.has(op.type) && op.filter) {
             const filterResult = evaluateFilter(op.filter, settings, op);
             for (const depName of filterResult.usedVars) {
                 enqueue(depName);
@@ -1618,13 +1631,7 @@ export function getUsedVariableNames(settings) {
         }
 
         // 3. Custom gcode and laser scripts.
-        const scriptFields = op.type === 'gcode'
-            ? ['gcode']
-            : op.type === 'laser on'
-                ? ['enable', 'on', 'off']
-                : op.type === 'laser off'
-                    ? ['disable']
-                    : [];
+        const scriptFields = SCRIPT_OP_FIELDS[op.type] || [];
         for (const scriptField of scriptFields) {
             const scriptVal = op[scriptField];
             if (!scriptVal) continue;
@@ -1708,7 +1715,7 @@ export function validateOp(op, settings, prevToolId = null) {
         }
     }
 
-    if ((op.type === 'contour' || op.type === 'lathe') && op.filter) {
+    if (FILTER_OPS.has(op.type) && op.filter) {
         const filterResult = evaluateFilter(op.filter, settings, op);
         fieldResults.filter = filterResult;
         for (const dep of filterResult.usedVars) usedVars.add(dep);
@@ -1719,13 +1726,7 @@ export function validateOp(op, settings, prevToolId = null) {
         }
     }
 
-    const scriptFields = op.type === 'gcode'
-        ? ['gcode']
-        : op.type === 'laser on'
-            ? ['enable', 'on', 'off']
-            : op.type === 'laser off'
-                ? ['disable']
-                : [];
+    const scriptFields = SCRIPT_OP_FIELDS[op.type] || [];
     for (const scriptField of scriptFields) {
         const scriptVal = op[scriptField];
         if (!scriptVal) continue;
@@ -1787,7 +1788,7 @@ export function resolveOpsForRun(settings) {
                 if (result.valid && !result.empty) {
                     cloned._resolvedFilter = result.obj;
                 }
-            } else if (fieldName === 'gcode' || fieldName === 'enable' || fieldName === 'on' || fieldName === 'off' || fieldName === 'disable') {
+            } else if (SCRIPT_OP_FIELDS[op.type]?.includes(fieldName)) {
                 cloned._gcodeLastToolId = prevToolId;
             } else if (result.valid) {
                 cloned[fieldName] = result.internalValue;
@@ -1795,7 +1796,7 @@ export function resolveOpsForRun(settings) {
         }
 
         // Preserve `_gcodeLastToolId` on gcode ops even when script is empty or uses bare `{last_tool.*}`.
-        if (op.type === 'gcode' || op.type === 'laser on' || op.type === 'laser off') {
+        if (Object.prototype.hasOwnProperty.call(SCRIPT_OP_FIELDS, op.type)) {
             cloned._gcodeLastToolId = prevToolId;
         }
 
