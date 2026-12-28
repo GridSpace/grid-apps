@@ -84,6 +84,12 @@ Allows for intro comment and config list to be re-positioned after the header or
 - \{pos_y\} = last output Y position
 - \{pos_z\} = last output Z position
 - \{stock_z\} = max stock volume height in mm
+- \{vars\} = global comment block listing user-defined CAM variables with their raw expressions (omitted when none are defined)
+- \{op_vars\} = per-operation comment block listing user-defined variables used directly or transitively by the current operation with evaluated workspace-unit values (omitted when unused)
+- \{op_type\} = current CAM operation type (e.g., `rough`, `outline`, `gcode`)
+- \{op_name\} = `#name` from the operation note, or `{op_type}` if unnamed
+- \{last_tool._prop_\} = tool geometry property from the previous active non-`gcode` operation (used inside custom `gcode` ops instead of `tool._prop_`)
+- \{_variable_\} = any user-defined variable from the CAM Variables pane (see [CAM Variables & Expressions](./CAM/variables))
 
 ### CAM Header Directives
 

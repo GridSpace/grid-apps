@@ -8,6 +8,7 @@
     "originCenter": false,
     "spindleMax": 0,
     "gcodePre": [
+        "{vars}",
         "'UNITS:MM",
         "'",
         "CN, 90               'Set program to absolute coordinate mode",

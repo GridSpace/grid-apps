@@ -181,7 +181,13 @@ export async function prepare_one(widget, settings, print, firstPoint, update) {
         if (!Array.isArray(text)) {
             text = text.trim().split('\n');
         }
-        newOutput.push([{ gcode: text }]);
+        // Tag custom gcode records with the owning op/spindle so export.js emits the
+        // per-op header (including {op_vars}) right before a standalone gcode op without
+        // duplicating headers when an op (e.g. lathe resetA) appends trailing gcode.
+        const gcodeLayer = [{ gcode: text }];
+        gcodeLayer.mode = currentOp;
+        gcodeLayer.spindle = spindle;
+        newOutput.push(gcodeLayer);
         if (layerOut.length) {
             layerOut = [];
             layerOut.mode = currentOp;

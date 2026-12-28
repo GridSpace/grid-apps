@@ -3,29 +3,26 @@
 import { CamOp } from '../core/op.js';
 import { generate as topo4_generate } from './topo4.js';
 import { newPoint } from '../../../../geo/point.js';
+import { evaluateFilter } from '../core/vars.js';
 
-function createFilter(op) {
+function createFilter(op, settings) {
     let ok = () => true;
     let filter = slices => slices;
-    let filterString = op.filter?.map(l => l.trim()).join('\n');
-    if (filterString) {
-        try {
-            const obj = eval(`( ${filterString} )`);
-            const accept = [];
-            let index = 0;
-            let sl_fn = obj?.slices ?? ok;
-            filter = function (slices) {
-                for (let slice of slices) {
-                    if (sl_fn(slice, index++)) {
-                        accept.push(slice);
-                    }
-                }
-                return accept;
-            };
-        } catch (e) {
-            console.log('filter parse error', e, op.filter);
-        }
+    const resolved = op._resolvedFilter ?? (op.filter?.length ? evaluateFilter(op.filter, settings, op).obj : null);
+    if (!resolved) {
+        return filter;
     }
+    const accept = [];
+    let index = 0;
+    let sl_fn = typeof resolved?.slices === 'function' ? resolved.slices : ok;
+    filter = function (slices) {
+        for (let slice of slices) {
+            if (sl_fn(slice, index++)) {
+                accept.push(slice);
+            }
+        }
+        return accept;
+    };
     return filter;
 }
 
@@ -36,8 +33,8 @@ class OpLathe extends CamOp {
 
     async slice(progress) {
         let { op, state } = this;
-        let { addSlices, color } = state;
-        let filter = createFilter(op);
+        let { addSlices, color, settings } = state;
+        let filter = createFilter(op, settings);
         this.topo = await topo4_generate({
             op,
             state,

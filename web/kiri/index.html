@@ -142,6 +142,25 @@
                         <div id="ws-widgets" class="f-col"></div>
                     </details>
                 </div>
+                <div class="set2-group f-col mode-cam">
+                    <details open>
+                        <summary class="set-header mode-cam">
+                            <a>variables</a>
+                            <a id="vars-help" class="set-help" href="https://docs.grid.space/kiri-moto/CAM/variables" target="docs" rel="noopener noreferrer" title="Variables &amp; Expressions documentation" onclick="event.stopPropagation()"><i class="fas fa-question-circle"></i></a>
+                            <span class="grow"></span>
+                            <span class="set-header-actions">
+                                <button id="vars-import" type="button" class="set-icon-btn" title="Import variables (JSON)"><i class="fas fa-upload"></i></button>
+                                <button id="vars-export" type="button" class="set-icon-btn" title="Export variables (JSON)"><i class="fas fa-download"></i></button>
+                            </span>
+                        </summary>
+                        <div id="camvars" class="f-col a-stretch">
+                            <div id="varlist" class="f-col"></div>
+                            <div id="var-add" class="opdiv" tabindex="0" role="button" title="add variable">
+                                <i class="fas fa-plus"></i>
+                            </div>
+                        </div>
+                    </details>
+                </div>
                 <div class="set2-group f-col mode-fdm bottom">
                     <div class="set-header"><a>ranges</a></div>
                     <div id="fdm-ranges" class="f-col"></div>

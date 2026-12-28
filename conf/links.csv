@@ -6,6 +6,7 @@ src//ext/base64.js,../../node_modules/base64-js/base64js.min.js
 src//ext/earcut.js,../../node_modules/earcut/src/earcut.js
 src//ext/tween.js,../../node_modules/@tweenjs/tween.js/src/Tween.js
 src//ext/jszip.js,../../node_modules/jszip/dist/jszip.js
+src//ext/jsep.js,../../node_modules/jsep/dist/jsep.js
 src//wasm/manifold.wasm,../../node_modules/manifold-3d/manifold.wasm
 src//kiri/app/lang-en.js,../../../web/kiri/lang/en.js
 web//fon2,../node_modules/bootstrap-icons/font/

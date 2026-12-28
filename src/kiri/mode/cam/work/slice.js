@@ -10,6 +10,7 @@ import { setSliceTracker } from '../../../core/slice.js';
 import { Slicer as cam_slicer } from './slicer-cam.js';
 import { Tool } from '../core/tool.js';
 import { util } from '../../../../geo/base.js';
+import { resolveOpsForRun } from '../core/vars.js';
 
 // state shared across all widget slicing
 let shared;
@@ -325,8 +326,13 @@ export async function cam_slice(settings, widget, onupdate, ondone) {
         opList.push({ op: new OPS.xray(state, { type: "xray" }) });
     }
 
+    // Evaluate and resolve CAM expression variables across all active ops without mutating proc.ops.
+    const resolvedRun = resolveOpsForRun(settings);
+    if (!resolvedRun.ok) {
+        return error(resolvedRun.errors.map(err => `${err.opType}${err.field ? '.' + err.field : ''}: ${err.message}`).join('<br>'));
+    }
     // find index ops
-    let activeOps = proc.ops.filter(op => !op.disabled);
+    let activeOps = resolvedRun.resolvedOps;
 
     if (isIndexed) {
         // preface op list with OpIndex

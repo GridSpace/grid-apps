@@ -7,6 +7,7 @@
     "originCenter": false,
     "spindleMax": 20000,
     "gcodePre": [
+        "{vars}",
         "G21 ; set units to MM (required)",
         "G90 ; absolute position mode (required)",
         "G0 F2000 ; default rapid move speed",
@@ -30,7 +31,9 @@
     "gcodeFExt": "nc",
     "gcodeSpace": true,
     "gcodeStrip": false,
-    "gcodeResetA": ["G92.4 A0 R0"],
+    "gcodeResetA": [
+        "G92.4 A0 R0"
+    ],
     "new": false,
     "deviceName": "Makera Carvera",
     "maxHeight": 150,
