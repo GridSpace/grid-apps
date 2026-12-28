@@ -108,6 +108,10 @@ function makeSettings({ units = 'mm', camVars = [], ops = [], device = {}, tools
     approx(evaluateOpField(op, 'down', '=2 ^ 3 ^ 2', settings).displayValue, 512, 1e-9, 'right-assoc ^');
     approx(evaluateOpField(op, 'down', '=2 ** 3', settings).displayValue, 8, 1e-9, '** operator');
     approx(evaluateOpField(op, 'down', '=-2^2', settings).displayValue, -4, 1e-9, 'unary minus wraps power');
+    approx(evaluateOpField(op, 'down', '=(-2)^2', settings).displayValue, 4, 1e-9, 'grouped negative base');
+    approx(evaluateOpField(op, 'down', '=-(2)^2', settings).displayValue, -4, 1e-9, 'unary minus wraps grouped power');
+    approx(evaluateOpField(op, 'down', '=-2^3^2', settings).displayValue, -512, 1e-9, 'unary minus wraps right-assoc ^');
+    approx(evaluateOpField(op, 'down', '=--2^2', settings).displayValue, 4, 1e-9, 'double unary minus wraps power');
     approx(evaluateOpField(op, 'down', '=2^-3', settings).displayValue, 0.125, 1e-9, 'unary minus exponent');
     approx(evaluateOpField(op, 'down', '=17 % 5', settings).displayValue, 2, 1e-9, 'modulo');
     approx(evaluateOpField(op, 'down', '=PI', settings).displayValue, Math.PI, 1e-9, 'PI');
@@ -132,6 +136,12 @@ function makeSettings({ units = 'mm', camVars = [], ops = [], device = {}, tools
     assert.equal(evaluateOpField(op, 'down', '=clamp(1, 2)', settings).valid, false);
     assert.equal(evaluateOpField(op, 'down', '=unknown(1)', settings).valid, false);
     assert.equal(evaluateOpField(op, 'down', '=(1 + 2', settings).valid, false);
+    assert.equal(evaluateOpField(op, 'down', '=()', settings).valid, false);
+    assert.equal(evaluateOpField(op, 'down', '=1 2', settings).valid, false);
+    assert.equal(evaluateOpField(op, 'down', '=(1, 2)', settings).valid, false);
+    assert.equal(evaluateOpField(op, 'down', '=1 ? 2 : 3', settings).valid, false);
+    assert.equal(evaluateOpField(op, 'down', '=tool["diam"]', settings).valid, false);
+    assert.equal(evaluateOpField(op, 'down', '=$foo', settings).valid, false);
     assert.equal(evaluateOpField(op, 'down', '=1 +', settings).valid, false);
     assert.equal(evaluateOpField(op, 'down', '=', settings).valid, false);
 }
@@ -287,6 +297,11 @@ function makeSettings({ units = 'mm', camVars = [], ops = [], device = {}, tools
     assert.equal(undefErr.valid, false);
     assert.match(undefErr.error, /Undefined variable/);
 
+    // Ternary macro expression referencing built-ins and user vars is supported
+    const ternaryOk = analyzeGCodeLines(['G0 Z{op_type === "rough" ? safe_z : 0}'], settings, null);
+    assert.equal(ternaryOk.valid, true, ternaryOk.error);
+    assert.ok(ternaryOk.usedVars.has('safe_z'));
+
     // Helper getPrecedingToolId skips disabled ops and gcode ops
     const ops = [
         { type: 'rough', tool: 1000 },
@@ -299,42 +314,63 @@ function makeSettings({ units = 'mm', camVars = [], ops = [], device = {}, tools
     assert.equal(getPrecedingToolId(ops, 0), null);
 }
 
-// 6. Declarative filter box rules (no eval, vars.*, bare name, tool.*, "=...", scaling, slices warning)
+// 6. JavaScript filter box & slices(slice, index) rules (vars.*, bare name, tool.*, error checks)
 {
-    delete globalThis.filterPwn;
-    const settingsIn = makeSettings({
-        units: 'in',
+    const settingsMm = makeSettings({
+        units: 'mm',
         camVars: [
-            { name: 'xmin', value: '1' },
-            { name: 'xmax', value: '=xmin + 1' },
-            { name: 'slice_f', value: '2.4' },
+            { name: 'xmin', value: '10' },
+            { name: 'xmax', value: '=xmin + 30' },
+            { name: 'min_slice', value: '2' },
+            { name: 'max_slice', value: '=min_slice + 4' },
+            { name: 'broken_unused', value: '=no_such_var' },
+            { name: 'default', value: '7' }, // JS keyword — still accessible via `vars.default`
         ],
     });
-    const contourOp = { type: 'contour', tool: 1001 }; // 0.25 in tool
+    const contourOp = { type: 'contour', tool: 1000 }; // 6mm endmill
 
-    const payload = evaluateFilter(['(() => { globalThis.filterPwn = 1; return {}; })()'], settingsIn, contourOp);
-    assert.equal(payload.valid, false);
-    assert.equal(globalThis.filterPwn, undefined, 'filter must never execute JS');
-
+    // `box` object supports JS expressions, vars.*, bare vars, and tool.*
     const boxRes = evaluateFilter(
-        ['{ box: { x: [vars.xmin, xmax + tool.radius], z: ["=0.5", 10] } }'],
-        settingsIn,
+        ['{ box: { x: [vars.xmin, xmax + tool.radius], z: [-10, null] } }'],
+        settingsMm,
         contourOp
     );
     assert.equal(boxRes.valid, true, boxRes.error);
-    approx(boxRes.displayObj.box.x[0], 1, 1e-6);
-    approx(boxRes.displayObj.box.x[1], 2.125, 1e-6);
-    approx(boxRes.obj.box.x[0], 25.4, 1e-5, 'expression scales in -> mm');
-    approx(boxRes.obj.box.x[1], 2.125 * 25.4, 1e-5, 'expression + tool.radius scales in -> mm');
-    approx(boxRes.obj.box.z[0], 12.7, 1e-5, 'quoted "=0.5" scales in -> mm');
-    approx(boxRes.obj.box.z[1], 10, 1e-6, 'plain numeric literal stays raw mm');
+    assert.deepEqual(boxRes.obj.box.x, [10, 43]);
+    assert.deepEqual(boxRes.obj.box.z, [-10, null]);
+    assert.equal(boxRes.preview, '{"box":{"x":[10,43],"z":[-10,null]}}');
     assert.ok(boxRes.usedVars.has('xmin'));
     assert.ok(boxRes.usedVars.has('xmax'));
 
-    const latheRes = evaluateFilter(['{ slices: [0, slice_f] }'], settingsIn, { type: 'lathe', tool: 1001 });
+    // `slices(slice, index)` callback works and records static + transitive vars even before invocation
+    const latheRes = evaluateFilter(
+        ['{ slices(slice, index) { return index >= min_slice && index <= max_slice && tool.diam > 0; } }'],
+        settingsMm,
+        { type: 'lathe', tool: 1000 }
+    );
     assert.equal(latheRes.valid, true, latheRes.error);
-    assert.deepEqual(latheRes.obj.slices, [0, 2]);
-    assert.ok(latheRes.warning && latheRes.warning.includes('rounded'), 'slices float rounding warns');
+    assert.equal(typeof latheRes.obj.slices, 'function');
+    assert.equal(latheRes.preview, 'slices(slice, index) function');
+    assert.equal(latheRes.obj.slices({}, 1), false);
+    assert.equal(latheRes.obj.slices({}, 3), true);
+    assert.equal(latheRes.obj.slices({}, 6), true);
+    assert.equal(latheRes.obj.slices({}, 7), false);
+    assert.ok(latheRes.usedVars.has('min_slice'));
+    assert.ok(latheRes.usedVars.has('max_slice'));
+
+    // Variables named like JS reserved words do not break `new Function` and remain accessible via `vars.*`
+    const kwRes = evaluateFilter(['{ box: { x: [vars.default, 20] } }'], settingsMm, contourOp);
+    assert.equal(kwRes.valid, true, kwRes.error);
+    assert.deepEqual(kwRes.obj.box.x, [7, 20]);
+
+    // Invalid syntax, non-object returns, non-function slices, invalid box axes/ranges, and referenced broken vars fail
+    assert.equal(evaluateFilter(['{ box: '], settingsMm, contourOp).valid, false);
+    assert.equal(evaluateFilter(['42'], settingsMm, contourOp).valid, false);
+    assert.equal(evaluateFilter(['{ slices: [0, 2] }'], settingsMm, contourOp).valid, false);
+    assert.equal(evaluateFilter(['{ box: { w: [0, 1] } }'], settingsMm, contourOp).valid, false);
+    assert.equal(evaluateFilter(['{ box: { x: [0] } }'], settingsMm, contourOp).valid, false);
+    assert.equal(evaluateFilter(['{ box: { x: [broken_unused, 10] } }'], settingsMm, contourOp).valid, false);
+    assert.equal(evaluateFilter(['{ foo: 1 }'], settingsMm, contourOp).valid, false);
 }
 
 // 7. resolveOpsForRun does not mutate proc.ops and tracks transitive _opVarValues
@@ -631,6 +667,7 @@ const cam_export = await loadExportModule();
             { name: 'disabled_var', value: '4' },
             { name: 'op2_var', value: '5' },
             { name: 'filter_var', value: '1.5' },
+            { name: 'slice_cb_var', value: '3' },
             { name: 'gcode_var', value: '12' },
             { name: 'broken_expr_ref', value: '3' },
             { name: 'broken_gcode_ref', value: '7' },
@@ -642,6 +679,7 @@ const cam_export = await loadExportModule();
             { type: 'rough', tool: 1000, down: '=direct_num', leave: '=chain_top' },
             { type: 'outline', tool: 1000, down: '=disabled_var', disabled: true },
             { type: 'contour', tool: 1000, filter: ['{ box: { x: [vars.filter_var, 10] } }'] },
+            { type: 'lathe', tool: 1000, filter: ['{ slices(slice, index) { return index < slice_cb_var; } }'] },
             { type: 'gcode', gcode: ['G0 Z{gcode_var}'] },
             { type: 'rough', tool: 1000, down: '=broken_expr_ref + 1 / 0' },
             { type: 'gcode', gcode: ['G0 Z{missing_sym}', 'G0 X{broken_gcode_ref}'] },
@@ -661,6 +699,7 @@ const cam_export = await loadExportModule();
         'disabled_var',
         'op2_var',
         'filter_var',
+        'slice_cb_var',
         'gcode_var',
         'broken_expr_ref',
         'broken_gcode_ref',

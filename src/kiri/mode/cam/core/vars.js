@@ -1,6 +1,28 @@
 /** Copyright Stewart Allen <sa@grid.space> -- All Rights Reserved */
 
 import { Tool } from './tool.js';
+import jsep from '../../../../ext/jsep.js';
+
+// Configure shared jsep parser once at module load:
+//   - Add `^` as right-associative exponentiation matching `**` precedence.
+//   - Tag parenthesized expressions with `_grouped = true` and reject empty `()`, so exponentiation
+//     can distinguish `-2^2` (`-(2^2) = -4`) and `-(2)^2` (`-4`) from `(-2)^2` (`4`).
+jsep.addBinaryOp('^', 11, true);
+jsep.plugins.register({
+    name: 'cam-group-flag',
+    init(jsepInstance) {
+        jsepInstance.hooks.add('gobble-token', function markGrouped(env) {
+            if (this.code === jsepInstance.OPAREN_CODE) {
+                const grouped = this.gobbleGroup();
+                if (!grouped) {
+                    this.throwError('Empty parentheses "()"');
+                }
+                grouped._grouped = true;
+                env.node = this.gobbleTokenProperty(grouped);
+            }
+        });
+    },
+});
 
 // Valid variable identifier: ASCII letter or underscore followed by alphanumerics or underscores.
 const IDENT_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -18,23 +40,23 @@ const MATH_CONSTANTS = Object.freeze({
     E: Math.E,
 });
 
-// Built-in math functions with explicit min/max arity checks for safe evaluation.
+// Built-in math functions with explicit min_params/max_params arity checks for safe evaluation.
 const MATH_FUNCTIONS = Object.freeze({
-    abs: { min: 1, max: 1, fn: (x) => Math.abs(x) },
-    round: { min: 1, max: 1, fn: (x) => Math.round(x) },
-    floor: { min: 1, max: 1, fn: (x) => Math.floor(x) },
-    ceil: { min: 1, max: 1, fn: (x) => Math.ceil(x) },
-    sqrt: { min: 1, max: 1, fn: (x) => Math.sqrt(x) },
-    sin: { min: 1, max: 1, fn: (x) => Math.sin(x) },
-    cos: { min: 1, max: 1, fn: (x) => Math.cos(x) },
-    tan: { min: 1, max: 1, fn: (x) => Math.tan(x) },
-    deg: { min: 1, max: 1, fn: (x) => (x * 180) / Math.PI },
-    rad: { min: 1, max: 1, fn: (x) => (x * Math.PI) / 180 },
-    pow: { min: 2, max: 2, fn: (base, exponent) => Math.pow(base, exponent) },
-    atan2: { min: 2, max: 2, fn: (y, x) => Math.atan2(y, x) },
-    clamp: { min: 3, max: 3, fn: (value, low, high) => Math.min(Math.max(value, low), high) },
-    min: { min: 1, max: Infinity, fn: (...args) => Math.min(...args) },
-    max: { min: 1, max: Infinity, fn: (...args) => Math.max(...args) },
+    abs: { min_params: 1, max_params: 1, fn: (x) => Math.abs(x) },
+    round: { min_params: 1, max_params: 1, fn: (x) => Math.round(x) },
+    floor: { min_params: 1, max_params: 1, fn: (x) => Math.floor(x) },
+    ceil: { min_params: 1, max_params: 1, fn: (x) => Math.ceil(x) },
+    sqrt: { min_params: 1, max_params: 1, fn: (x) => Math.sqrt(x) },
+    sin: { min_params: 1, max_params: 1, fn: (x) => Math.sin(x) },
+    cos: { min_params: 1, max_params: 1, fn: (x) => Math.cos(x) },
+    tan: { min_params: 1, max_params: 1, fn: (x) => Math.tan(x) },
+    deg: { min_params: 1, max_params: 1, fn: (x) => (x * 180) / Math.PI },
+    rad: { min_params: 1, max_params: 1, fn: (x) => (x * Math.PI) / 180 },
+    pow: { min_params: 2, max_params: 2, fn: (base, exponent) => Math.pow(base, exponent) },
+    atan2: { min_params: 2, max_params: 2, fn: (y, x) => Math.atan2(y, x) },
+    clamp: { min_params: 3, max_params: 3, fn: (value, low, high) => Math.min(Math.max(value, low), high) },
+    min: { min_params: 1, max_params: Infinity, fn: (...args) => Math.min(...args) },
+    max: { min_params: 1, max_params: Infinity, fn: (...args) => Math.max(...args) },
 });
 
 // Names that cannot be used as user-defined CAM variable names.
@@ -64,10 +86,6 @@ export const TOOL_PROP_NAMES = new Set([
     'tip_diam',
     'taper_angle',
     'drill_tip_len',
-    'neck_diam',
-    'thread_angle',
-    'thread_teeth',
-    'thread_pitch',
     'number',
 ]);
 
@@ -85,10 +103,6 @@ const DUMMY_TOOL_PROPS = Object.freeze({
     tip_diam: 1,
     taper_angle: 15,
     drill_tip_len: 1.8,
-    neck_diam: 4,
-    thread_angle: 60,
-    thread_teeth: 1,
-    thread_pitch: 1,
     number: 1,
 });
 
@@ -142,7 +156,6 @@ export const TOOL_BEARING_OPS = new Set([
     'register',
     'helical',
     'area',
-    'thread',
 ]);
 
 // Metadata for every numeric field on every CAM operation.
@@ -173,7 +186,6 @@ export const OP_FIELD_META = Object.freeze({
         down: { type: 'float', units: true },
         step: { type: 'float', units: false, min: 0.01, max: 1.0 },
         steps: { type: 'int', units: false, min: 1, max: 500 },
-        leave: { type: 'float', units: true },
         spindle: { type: 'int', units: false },
         rate: { type: 'int', units: true },
         plunge: { type: 'int', units: true },
@@ -212,9 +224,6 @@ export const OP_FIELD_META = Object.freeze({
         plunge: { type: 'int', units: true },
         ov_topz: { type: 'float', units: true },
         ov_botz: { type: 'float', units: true },
-        fillet_len: { type: 'float', units: true, min: 0.1, max: 100.0 },
-        fillet_ang: { type: 'float', units: false, min: 1, max: 89.0 },
-        fillet_min_ang: { type: 'float', units: false, min: 0, max: 88.0 },
     },
     pocket: {
         step: { type: 'float', units: false, min: 0.01, max: 1.0 },
@@ -238,8 +247,6 @@ export const OP_FIELD_META = Object.freeze({
         lift: { type: 'float', units: true },
         thru: { type: 'float', units: true },
         precision: { type: 'float', units: true },
-        ov_topz: { type: 'float', units: true },
-        ov_botz: { type: 'float', units: true },
     },
     register: {
         spindle: { type: 'int', units: false },
@@ -293,21 +300,6 @@ export const OP_FIELD_META = Object.freeze({
         plunge: { type: 'int', units: true },
         ov_topz: { type: 'float', units: true },
         ov_botz: { type: 'float', units: true },
-    },
-    // Forward-compatible entries for thread milling operations on jeffs-working-branch.
-    thread: {
-        pitch: { type: 'float', units: true, min: 0, max: Infinity },
-        radialDepth: { type: 'float', units: true, min: 0, max: Infinity },
-        pitchOffset: { type: 'float', units: true },
-        passes: { type: 'int', units: false, min: 1, max: 50 },
-        springPasses: { type: 'int', units: false, min: 0, max: 10 },
-        spindle: { type: 'int', units: false },
-        feed: { type: 'float', units: true },
-        rate: { type: 'float', units: true },
-        topOffset: { type: 'float', units: true },
-        threadDepth: { type: 'float', units: true, min: 0, max: Infinity },
-        bottomClear: { type: 'float', units: true, min: 0, max: Infinity },
-        thru: { type: 'float', units: true, min: 0, max: Infinity },
     },
 });
 
@@ -388,19 +380,6 @@ export function getToolProps(settings, toolId, unitScale = getUnitScale(settings
     const taperAngle = toolInstance.hasTaper()
         ? safeFinite(toolInstance.getTaperAngle())
         : safeFinite(rawTool.taper_angle ?? 0);
-    // Support threadmill helpers when present (jeffs-working-branch) and raw fields on rel-next.
-    const neckDiamMm = typeof toolInstance.neckDiameter === 'function'
-        ? safeFinite(toolInstance.neckDiameter())
-        : safeFinite((rawTool.neck_diam ?? 0) * toolInstance.unitScale());
-    const threadAngle = typeof toolInstance.threadAngle === 'function'
-        ? safeFinite(toolInstance.threadAngle())
-        : safeFinite(rawTool.thread_angle ?? 0);
-    const threadTeeth = typeof toolInstance.threadTeeth === 'function'
-        ? safeFinite(toolInstance.threadTeeth())
-        : safeFinite(rawTool.thread_teeth ?? 0);
-    const threadPitchMm = typeof toolInstance.threadPitch === 'function'
-        ? safeFinite(toolInstance.threadPitch())
-        : safeFinite((rawTool.thread_pitch ?? 0) * toolInstance.unitScale());
 
     return {
         flute_diam: fluteDiam,
@@ -414,116 +393,37 @@ export function getToolProps(settings, toolId, unitScale = getUnitScale(settings
         tip_diam: tipDiam,
         taper_angle: taperAngle,
         drill_tip_len: drillTipLenMm / scale,
-        neck_diam: neckDiamMm / scale,
-        thread_angle: threadAngle,
-        thread_teeth: threadTeeth,
-        thread_pitch: threadPitchMm / scale,
         number: safeFinite(toolInstance.getNumber()),
     };
 }
 
-// ---------- Safe Recursive-Descent Expression Tokenizer & Evaluator ----------
+// ---------- Safe jsep-Backed Expression Parser & Evaluator ----------
+
+// Allowed operators inside numeric math expressions.
+const ALLOWED_BINARY_OPS = new Set(['+', '-', '*', '/', '%', '^', '**']);
+const ALLOWED_UNARY_OPS = new Set(['+', '-']);
 
 /**
- * Tokenize an arithmetic expression string (without leading `=`).
- * Throws an Error with a user-friendly message on any unexpected character or malformed number.
+ * Parse a math expression string (without leading `=`) into a jsep AST.
+ * Rejects empty input and `Compound` multi-expression inputs (e.g. `1 2`).
  */
-function tokenizeExpression(source) {
-    const tokens = [];
-    let index = 0;
-    const length = source.length;
-
-    while (index < length) {
-        const ch = source[index];
-        // Skip whitespace.
-        if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
-            index++;
-            continue;
-        }
-        // Number literal (integer, decimal, optional scientific notation).
-        if ((ch >= '0' && ch <= '9') || (ch === '.' && source[index + 1] >= '0' && source[index + 1] <= '9')) {
-            const start = index;
-            let seenDot = false;
-            while (index < length) {
-                const c = source[index];
-                if (c >= '0' && c <= '9') {
-                    index++;
-                } else if (c === '.' && !seenDot) {
-                    seenDot = true;
-                    index++;
-                } else {
-                    break;
-                }
-            }
-            if (index < length && (source[index] === 'e' || source[index] === 'E')) {
-                index++;
-                if (index < length && (source[index] === '+' || source[index] === '-')) {
-                    index++;
-                }
-                const expStart = index;
-                while (index < length && source[index] >= '0' && source[index] <= '9') {
-                    index++;
-                }
-                if (index === expStart) {
-                    throw new Error(`Invalid number literal "${source.slice(start, index)}"`);
-                }
-            }
-            const raw = source.slice(start, index);
-            const numericValue = Number(raw);
-            if (!Number.isFinite(numericValue)) {
-                throw new Error(`Invalid number literal "${raw}"`);
-            }
-            tokens.push({ type: 'number', value: numericValue, pos: start });
-            continue;
-        }
-        // Identifier.
-        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch === '_') {
-            const start = index;
-            while (
-                index < length &&
-                ((source[index] >= 'A' && source[index] <= 'Z') ||
-                    (source[index] >= 'a' && source[index] <= 'z') ||
-                    (source[index] >= '0' && source[index] <= '9') ||
-                    source[index] === '_')
-            ) {
-                index++;
-            }
-            tokens.push({ type: 'ident', value: source.slice(start, index), pos: start });
-            continue;
-        }
-        // Two-character exponent operator `**`.
-        if (ch === '*' && source[index + 1] === '*') {
-            tokens.push({ type: 'op', value: '^', pos: index });
-            index += 2;
-            continue;
-        }
-        // Single-character operators and punctuation.
-        if (ch === '+' || ch === '-' || ch === '*' || ch === '/' || ch === '%' || ch === '^') {
-            tokens.push({ type: 'op', value: ch, pos: index });
-            index++;
-            continue;
-        }
-        if (ch === '(' || ch === ')' || ch === ',' || ch === '.') {
-            tokens.push({ type: 'punct', value: ch, pos: index });
-            index++;
-            continue;
-        }
-        throw new Error(`Unexpected character "${ch}" at position ${index + 1}`);
+function parseExpressionAst(rawExpr) {
+    const trimmed = String(rawExpr ?? '').trim();
+    if (!trimmed) {
+        throw new Error('Expression is empty');
     }
-    return tokens;
+    const ast = jsep(trimmed);
+    if (!ast || ast.type === 'Compound') {
+        throw new Error(`Unexpected expression syntax in "${trimmed}"`);
+    }
+    return ast;
 }
 
 /**
- * Parse and evaluate an expression string (without leading `=`) using a safe recursive-descent parser.
+ * Evaluate a jsep AST node against a strict math-only grammar (no JS eval, no prototype access,
+ * no ternary/array/object/sequence/computed-member syntax).
  *
- * Precedence (lowest to highest):
- *   addSub : mulDiv (('+' | '-') mulDiv)*
- *   mulDiv : unary (('*' | '/' | '%') unary)*
- *   unary  : ('+' | '-') unary | power
- *   power  : primary ('^' unary)?     (right-associative; -2^2 evaluates as -(2^2) = -4, 2^-3 = 0.125)
- *   primary: number | '(' addSub ')' | ident '(' args ')' | ident '.' ident | ident
- *
- * @param {string} rawExpr - Expression text without leading `=`
+ * @param {Object} node - jsep AST node
  * @param {Object} context
  * @param {Function} context.resolveVar - `(name) => number` resolver for user variables
  * @param {Object|null} [context.toolProps] - Properties exposed on `tool.*`
@@ -536,74 +436,9 @@ function tokenizeExpression(source) {
  * @param {{usesTool:boolean, usesLastTool:boolean}} [context.flags] - Tracks tool/last_tool usage
  * @returns {number} Evaluated finite number
  */
-function evaluateMathExpression(rawExpr, context) {
-    const trimmed = String(rawExpr ?? '').trim();
-    if (!trimmed) {
-        throw new Error('Expression is empty');
-    }
-    const tokens = tokenizeExpression(trimmed);
-    let cursor = 0;
+function evaluateMathAst(node, context) {
     const usedVars = context.usedVars || new Set();
     const flags = context.flags || { usesTool: false, usesLastTool: false };
-
-    function peek() {
-        return tokens[cursor];
-    }
-
-    function consume() {
-        return tokens[cursor++];
-    }
-
-    function parseAddSub() {
-        let left = parseMulDiv();
-        while (peek()?.type === 'op' && (peek().value === '+' || peek().value === '-')) {
-            const operator = consume().value;
-            const right = parseMulDiv();
-            left = operator === '+' ? left + right : left - right;
-        }
-        return left;
-    }
-
-    function parseMulDiv() {
-        let left = parseUnary();
-        while (peek()?.type === 'op' && (peek().value === '*' || peek().value === '/' || peek().value === '%')) {
-            const operator = consume().value;
-            const right = parseUnary();
-            if (operator === '*') {
-                left = left * right;
-            } else if (operator === '/') {
-                if (right === 0) {
-                    throw new Error('Division by zero');
-                }
-                left = left / right;
-            } else {
-                if (right === 0) {
-                    throw new Error('Modulo by zero');
-                }
-                left = left % right;
-            }
-        }
-        return left;
-    }
-
-    function parseUnary() {
-        if (peek()?.type === 'op' && (peek().value === '+' || peek().value === '-')) {
-            const operator = consume().value;
-            const operand = parseUnary();
-            return operator === '-' ? -operand : operand;
-        }
-        return parsePower();
-    }
-
-    function parsePower() {
-        const base = parsePrimary();
-        if (peek()?.type === 'op' && peek().value === '^') {
-            consume();
-            const exponent = parseUnary();
-            return Math.pow(base, exponent);
-        }
-        return base;
-    }
 
     function readToolProperty(objectName, propName, propsObject) {
         if (!TOOL_PROP_NAMES.has(propName)) {
@@ -625,134 +460,185 @@ function evaluateMathExpression(rawExpr, context) {
         return value;
     }
 
-    function parsePrimary() {
-        const token = peek();
-        if (!token) {
+    function evalNode(curr) {
+        if (!curr) {
             throw new Error('Unexpected end of expression');
         }
-        if (token.type === 'number') {
-            consume();
-            return token.value;
-        }
-        if (token.type === 'punct' && token.value === '(') {
-            consume();
-            const value = parseAddSub();
-            const close = consume();
-            if (!close || close.type !== 'punct' || close.value !== ')') {
-                throw new Error('Missing closing parenthesis ")"');
-            }
-            return value;
-        }
-        if (token.type === 'ident') {
-            consume();
-            const name = token.value;
 
-            // Function call: ident(arg1, arg2, ...)
-            if (peek()?.type === 'punct' && peek().value === '(') {
-                const funcSpec = Object.prototype.hasOwnProperty.call(MATH_FUNCTIONS, name)
-                    ? MATH_FUNCTIONS[name]
+        switch (curr.type) {
+            case 'Literal': {
+                if (typeof curr.value !== 'number' || !Number.isFinite(curr.value)) {
+                    throw new Error(`Literal "${curr.raw ?? curr.value}" is not allowed in expressions`);
+                }
+                return curr.value;
+            }
+
+            case 'UnaryExpression': {
+                if (!ALLOWED_UNARY_OPS.has(curr.operator)) {
+                    throw new Error(`Unsupported unary operator "${curr.operator}"`);
+                }
+                const operand = evalNode(curr.argument);
+                return curr.operator === '-' ? -operand : operand;
+            }
+
+            case 'BinaryExpression': {
+                if (!ALLOWED_BINARY_OPS.has(curr.operator)) {
+                    throw new Error(`Unsupported operator "${curr.operator}"`);
+                }
+                // jsep binds unary `+`/`-` tighter than `^`/`**`; unwrap ungrouped leading unary
+                // signs on the left operand so `-2^2 = -4`, `-(2)^2 = -4`, `--2^2 = 4`, and
+                // `(-2)^2 = 4` (stopping at `_grouped`).
+                if (curr.operator === '^' || curr.operator === '**') {
+                    const unarySigns = [];
+                    let baseNode = curr.left;
+                    while (
+                        baseNode &&
+                        baseNode.type === 'UnaryExpression' &&
+                        ALLOWED_UNARY_OPS.has(baseNode.operator) &&
+                        !baseNode._grouped
+                    ) {
+                        unarySigns.push(baseNode.operator);
+                        baseNode = baseNode.argument;
+                    }
+                    const baseValue = evalNode(baseNode);
+                    const exponentValue = evalNode(curr.right);
+                    let powered = Math.pow(baseValue, exponentValue);
+                    for (let i = unarySigns.length - 1; i >= 0; i--) {
+                        if (unarySigns[i] === '-') {
+                            powered = -powered;
+                        }
+                    }
+                    return powered;
+                }
+
+                const left = evalNode(curr.left);
+                const right = evalNode(curr.right);
+                if (curr.operator === '+') return left + right;
+                if (curr.operator === '-') return left - right;
+                if (curr.operator === '*') return left * right;
+                if (curr.operator === '/') {
+                    if (right === 0) {
+                        throw new Error('Division by zero');
+                    }
+                    return left / right;
+                }
+                if (right === 0) {
+                    throw new Error('Modulo by zero');
+                }
+                return left % right;
+            }
+
+            case 'CallExpression': {
+                if (!curr.callee || curr.callee.type !== 'Identifier') {
+                    throw new Error('Only built-in math functions may be called in expressions');
+                }
+                const funcName = curr.callee.name;
+                if (!IDENT_REGEX.test(funcName)) {
+                    throw new Error(`Invalid function name "${funcName}"`);
+                }
+                const funcSpec = Object.prototype.hasOwnProperty.call(MATH_FUNCTIONS, funcName)
+                    ? MATH_FUNCTIONS[funcName]
                     : null;
                 if (!funcSpec) {
-                    throw new Error(`Unknown function "${name}"`);
+                    throw new Error(`Unknown function "${funcName}"`);
                 }
-                consume(); // '('
-                const args = [];
-                if (!(peek()?.type === 'punct' && peek().value === ')')) {
-                    while (true) {
-                        args.push(parseAddSub());
-                        if (peek()?.type === 'punct' && peek().value === ',') {
-                            consume();
-                            continue;
-                        }
-                        break;
-                    }
-                }
-                const close = consume();
-                if (!close || close.type !== 'punct' || close.value !== ')') {
-                    throw new Error(`Missing closing parenthesis ")" in call to ${name}()`);
-                }
-                if (args.length < funcSpec.min || args.length > funcSpec.max) {
-                    const expected = funcSpec.min === funcSpec.max
-                        ? `${funcSpec.min}`
-                        : funcSpec.max === Infinity
-                            ? `at least ${funcSpec.min}`
-                            : `${funcSpec.min} to ${funcSpec.max}`;
-                    throw new Error(`Function "${name}" expects ${expected} argument(s), got ${args.length}`);
+                const args = (curr.arguments || []).map(arg => evalNode(arg));
+                if (args.length < funcSpec.min_params || args.length > funcSpec.max_params) {
+                    const expected = funcSpec.min_params === funcSpec.max_params
+                        ? `${funcSpec.min_params}`
+                        : funcSpec.max_params === Infinity
+                            ? `at least ${funcSpec.min_params}`
+                            : `${funcSpec.min_params} to ${funcSpec.max_params}`;
+                    throw new Error(`Function "${funcName}" expects ${expected} argument(s), got ${args.length}`);
                 }
                 const result = funcSpec.fn(...args);
                 if (!Number.isFinite(result)) {
-                    throw new Error(`Function "${name}" produced a non-finite value`);
+                    throw new Error(`Function "${funcName}" produced a non-finite value`);
                 }
                 return result;
             }
 
-            // Member access: ident.prop
-            if (peek()?.type === 'punct' && peek().value === '.') {
-                consume(); // '.'
-                const propToken = consume();
-                if (!propToken || propToken.type !== 'ident') {
-                    throw new Error(`Expected property name after "${name}."`);
+            case 'MemberExpression': {
+                if (curr.computed || curr.optional) {
+                    throw new Error('Computed and optional member access are not allowed in expressions');
                 }
-                const propName = propToken.value;
-                if (name === 'tool') {
+                if (curr.object?.type !== 'Identifier' || curr.property?.type !== 'Identifier') {
+                    throw new Error('Invalid property access in expression');
+                }
+                const objectName = curr.object.name;
+                const propName = curr.property.name;
+                if (!IDENT_REGEX.test(objectName) || !IDENT_REGEX.test(propName)) {
+                    throw new Error(`Invalid identifier in "${objectName}.${propName}"`);
+                }
+                if (objectName === 'tool') {
                     if (context.disallowToolMember) {
                         throw new Error(`Use "last_tool.${propName}" instead of "tool.${propName}" in custom gcode`);
                     }
                     flags.usesTool = true;
                     return readToolProperty('tool', propName, context.toolProps);
                 }
-                if (name === 'last_tool') {
+                if (objectName === 'last_tool') {
                     if (!context.allowLastTool) {
                         throw new Error(`"last_tool.${propName}" is only valid in custom gcode; use "tool.${propName}"`);
                     }
                     flags.usesLastTool = true;
                     return readToolProperty('last_tool', propName, context.lastToolProps);
                 }
-                if (name === 'vars' && context.allowVarsPrefix) {
+                if (objectName === 'vars' && context.allowVarsPrefix) {
                     if (RESERVED_VAR_NAMES.has(propName)) {
                         throw new Error(`"${propName}" is reserved and cannot be used as a variable name`);
                     }
                     usedVars.add(propName);
                     return context.resolveVar(propName);
                 }
-                throw new Error(`Unknown object "${name}" in "${name}.${propName}"`);
+                throw new Error(`Unknown object "${objectName}" in "${objectName}.${propName}"`);
             }
 
-            // Bare identifier: constant, disallowed bare object, or user variable.
-            if (Object.prototype.hasOwnProperty.call(MATH_CONSTANTS, name)) {
-                return MATH_CONSTANTS[name];
+            case 'Identifier': {
+                const name = curr.name;
+                if (!IDENT_REGEX.test(name)) {
+                    throw new Error(`Invalid identifier "${name}"`);
+                }
+                if (Object.prototype.hasOwnProperty.call(MATH_CONSTANTS, name)) {
+                    return MATH_CONSTANTS[name];
+                }
+                if (name === 'tool') {
+                    throw new Error('Use a property on "tool", e.g. "tool.diam" or "tool.radius"');
+                }
+                if (name === 'last_tool') {
+                    throw new Error('Use a property on "last_tool", e.g. "last_tool.diam" or "last_tool.radius"');
+                }
+                if (name === 'vars') {
+                    throw new Error('Use a property on "vars", e.g. "vars.depth"');
+                }
+                if (Object.prototype.hasOwnProperty.call(MATH_FUNCTIONS, name)) {
+                    throw new Error(`"${name}" is a function; call it as ${name}(...)`);
+                }
+                if (name === 'Infinity' || name === 'NaN' || name === 'true' || name === 'false') {
+                    throw new Error(`"${name}" is not allowed in expressions`);
+                }
+                usedVars.add(name);
+                return context.resolveVar(name);
             }
-            if (name === 'tool') {
-                throw new Error('Use a property on "tool", e.g. "tool.diam" or "tool.radius"');
-            }
-            if (name === 'last_tool') {
-                throw new Error('Use a property on "last_tool", e.g. "last_tool.diam" or "last_tool.radius"');
-            }
-            if (name === 'vars') {
-                throw new Error('Use a property on "vars", e.g. "vars.depth"');
-            }
-            if (Object.prototype.hasOwnProperty.call(MATH_FUNCTIONS, name)) {
-                throw new Error(`"${name}" is a function; call it as ${name}(...)`);
-            }
-            if (name === 'Infinity' || name === 'NaN' || name === 'true' || name === 'false') {
-                throw new Error(`"${name}" is not allowed in expressions`);
-            }
-            usedVars.add(name);
-            return context.resolveVar(name);
+
+            default:
+                throw new Error(`Unsupported syntax "${curr.type}" in expression`);
         }
-
-        throw new Error(`Unexpected token "${token.value}" at position ${token.pos + 1}`);
     }
 
-    const result = parseAddSub();
-    if (cursor < tokens.length) {
-        const extra = tokens[cursor];
-        throw new Error(`Unexpected token "${extra.value}" at position ${extra.pos + 1}`);
-    }
+    const result = evalNode(node);
     if (!Number.isFinite(result)) {
         throw new Error('Expression evaluated to a non-finite number');
     }
     return Object.is(result, -0) ? 0 : result;
+}
+
+/**
+ * Parse and evaluate an arithmetic expression string (without leading `=`) via jsep.
+ */
+function evaluateMathExpression(rawExpr, context) {
+    const ast = parseExpressionAst(rawExpr);
+    return evaluateMathAst(ast, context);
 }
 
 /**
@@ -1093,322 +979,168 @@ export function evalOpNumeric(op, fieldName, settings, fallback = 0) {
     return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-// ---------- Declarative Filter Box Parser & Evaluator (NO eval) ----------
+// ---------- JavaScript Filter Box Evaluator (supports `box` & `slices(slice, index)`) ----------
+
+// JavaScript reserved words (plus `vars`, `tool`, `eval`, `arguments`) that must not be injected
+// as bare `new Function` parameter names. Variables with these names remain accessible via `vars.<name>`.
+const JS_RESERVED_WORDS = new Set([
+    'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete',
+    'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for', 'function', 'if',
+    'import', 'in', 'instanceof', 'let', 'new', 'null', 'return', 'super', 'switch', 'this',
+    'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with', 'yield', 'await',
+    'implements', 'interface', 'package', 'private', 'protected', 'public', 'static',
+    'arguments', 'eval', 'vars', 'tool',
+]);
 
 /**
- * Parse and evaluate a declarative contour/lathe filter object:
- *   `{ box: { x: [min, max], y: [min, max], z: [min, max] } }`
- *   `{ slices: [0, 2, ...] }`
- *
- * Inside arrays, entries may be plain numbers (kept in raw mm for `box`), `null`/`undefined`/
- * `Infinity`/`-Infinity`, quoted `"=..."` expression strings, or unquoted safe math expressions
- * supporting `vars.<name>`, bare `<name>`, and `tool.<prop>`.
- *
- * Never executes `eval()` or `new Function()`.
+ * Format a numeric `box` bound for the Layer Filter modal preview without turning `±Infinity` into `null`.
+ */
+function formatFilterBound(value) {
+    if (value === null || value === undefined) return 'null';
+    if (value === Infinity) return 'Infinity';
+    if (value === -Infinity) return '-Infinity';
+    return formatNumber(value);
+}
+
+/**
+ * Format a concise live preview string for an evaluated contour/lathe filter object.
+ */
+function formatFilterPreview(obj) {
+    const parts = [];
+    if (obj.box) {
+        const axes = Object.entries(obj.box)
+            .map(([axis, range]) => `"${axis}":[${formatFilterBound(range[0])},${formatFilterBound(range[1])}]`)
+            .join(',');
+        parts.push(`{"box":{${axes}}}`);
+    }
+    if (typeof obj.slices === 'function') {
+        parts.push('slices(slice, index) function');
+    }
+    return parts.join(' + ');
+}
+
+/**
+ * Evaluate a contour/lathe JavaScript filter object using `new Function(...)` (matching historical
+ * Kiri:Moto `eval()` semantics so `slices(slice, index)` callback functions work as intended),
+ * with `vars`, `tool`, and valid non-keyword CAM variables injected in active workspace units.
  */
 export function evaluateFilter(filterLines, settings, op) {
     const rawText = Array.isArray(filterLines)
         ? filterLines.map(line => String(line ?? '')).join('\n')
         : String(filterLines ?? '');
-    const stripped = rawText.replace(/\/\/[^\n]*/g, '').trim();
+    const filterString = rawText.trim();
 
-    if (!stripped) {
+    if (!filterString) {
         return {
             valid: true,
             empty: true,
             obj: null,
             displayObj: null,
+            preview: '',
             warning: null,
             error: null,
             usedVars: new Set(),
         };
     }
 
+    const camVars = settings?.process?.camVars;
+    const rows = normalizeVars(camVars);
+    const knownNames = new Set();
+    for (const row of rows) {
+        const trimmedName = row.name.trim();
+        if (trimmedName) {
+            knownNames.add(trimmedName);
+        }
+    }
+
     const unitScale = getUnitScale(settings);
     const hasTool = TOOL_BEARING_OPS.has(op?.type) && op?.tool !== undefined && op?.tool !== null;
     const toolProps = hasTool ? getToolProps(settings, op.tool, unitScale) : null;
-    const resolver = createVarResolver(settings?.process?.camVars, { toolProps });
+    const resolver = createVarResolver(camVars, { toolProps });
     const usedVars = new Set();
-    const warnings = [];
-
-    let cursor = 0;
-    const length = stripped.length;
-
-    function skipWS() {
-        while (cursor < length && /\s/.test(stripped[cursor])) {
-            cursor++;
-        }
-    }
-
-    function parseStringLiteral() {
-        const quote = stripped[cursor++];
-        let value = '';
-        while (cursor < length) {
-            const ch = stripped[cursor++];
-            if (ch === '\\') {
-                if (cursor >= length) {
-                    throw new Error('Unterminated escape sequence in filter string');
-                }
-                value += stripped[cursor++];
-            } else if (ch === quote) {
-                return value;
-            } else {
-                value += ch;
-            }
-        }
-        throw new Error('Unterminated string literal in filter');
-    }
-
-    function parseKey() {
-        skipWS();
-        const ch = stripped[cursor];
-        if (ch === '"' || ch === "'") {
-            return parseStringLiteral();
-        }
-        const start = cursor;
-        while (cursor < length && /[A-Za-z0-9_$]/.test(stripped[cursor])) {
-            cursor++;
-        }
-        if (cursor === start || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(stripped.slice(start, cursor))) {
-            throw new Error(`Expected object key at position ${cursor + 1}`);
-        }
-        return stripped.slice(start, cursor);
-    }
-
-    // Read a raw array element expression up to the next top-level `,` or `]`.
-    function readArrayElementText() {
-        skipWS();
-        const start = cursor;
-        let parenDepth = 0;
-        while (cursor < length) {
-            const ch = stripped[cursor];
-            if (ch === '"' || ch === "'") {
-                parseStringLiteral();
-                continue;
-            }
-            if (ch === '(') {
-                parenDepth++;
-                cursor++;
-                continue;
-            }
-            if (ch === ')') {
-                if (parenDepth === 0) {
-                    throw new Error('Unexpected closing parenthesis ")" in filter');
-                }
-                parenDepth--;
-                cursor++;
-                continue;
-            }
-            if (parenDepth === 0 && (ch === ',' || ch === ']')) {
-                break;
-            }
-            if (ch === '{' || ch === '}' || ch === '[' || ch === ';') {
-                throw new Error(`Unexpected "${ch}" in filter expression`);
-            }
-            cursor++;
-        }
-        if (parenDepth !== 0) {
-            throw new Error('Unclosed parenthesis "(" in filter expression');
-        }
-        return stripped.slice(start, cursor).trim();
-    }
-
-    function evaluateFilterScalar(elemText, section) {
-        if (!elemText) {
-            throw new Error('Empty element in filter array');
-        }
-        if (elemText === 'null' || elemText === 'undefined') {
-            return { isLiteral: true, display: null, internal: null };
-        }
-        if (elemText === 'Infinity' || elemText === '+Infinity') {
-            return { isLiteral: true, display: Infinity, internal: Infinity };
-        }
-        if (elemText === '-Infinity') {
-            return { isLiteral: true, display: -Infinity, internal: -Infinity };
-        }
-
-        // Quoted `"=..."` expression strings are evaluated via the safe math parser.
-        let exprText = elemText;
-        let isQuotedExpr = false;
-        if (
-            (elemText.startsWith('"') && elemText.endsWith('"')) ||
-            (elemText.startsWith("'") && elemText.endsWith("'"))
-        ) {
-            const inner = elemText.slice(1, -1).trim();
-            if (!isExpression(inner)) {
-                throw new Error(`Filter string "${inner}" must be a "=..." expression`);
-            }
-            exprText = inner.slice(1);
-            isQuotedExpr = true;
-        } else if (isExpression(elemText)) {
-            exprText = elemText.slice(1);
-            isQuotedExpr = true;
-        }
-
-        // Plain numeric literals in `box` stay in raw mm (matching historical Kiri:Moto behavior).
-        if (!isQuotedExpr && PLAIN_NUMBER_REGEX.test(elemText)) {
-            const num = Number(elemText);
-            if (!Number.isFinite(num)) {
-                throw new Error(`Invalid number "${elemText}" in filter`);
-            }
-            const clean = Object.is(num, -0) ? 0 : num;
-            return { isLiteral: true, display: clean, internal: clean };
-        }
-
-        const flags = { usesTool: false, usesLastTool: false };
-        const value = evaluateMathExpression(exprText, {
-            toolProps,
-            lastToolProps: null,
-            allowVarsPrefix: true,
-            allowLastTool: false,
-            disallowToolMember: false,
-            usedVars,
-            flags,
-            resolveVar: (depName) => resolver.resolve(depName, usedVars, flags),
-        });
-
-        // Box expression values scale from active workspace units to internal mm.
-        const internal = section === 'box' ? value * unitScale : value;
-        return { isLiteral: false, display: value, internal };
-    }
-
-    function parseArray(section) {
-        skipWS();
-        if (stripped[cursor] !== '[') {
-            throw new Error(`Expected "[" for filter "${section}"`);
-        }
-        cursor++; // '['
-        const items = [];
-        skipWS();
-        while (cursor < length && stripped[cursor] !== ']') {
-            const elemText = readArrayElementText();
-            items.push(evaluateFilterScalar(elemText, section));
-            skipWS();
-            if (stripped[cursor] === ',') {
-                cursor++;
-                skipWS();
-                // Allow trailing comma before ']'.
-                if (stripped[cursor] === ']') {
-                    break;
-                }
-            } else if (stripped[cursor] !== ']') {
-                throw new Error(`Expected "," or "]" at position ${cursor + 1}`);
-            }
-        }
-        if (stripped[cursor] !== ']') {
-            throw new Error('Unterminated array "[" in filter');
-        }
-        cursor++; // ']'
-        return items;
-    }
-
-    function parseObject() {
-        skipWS();
-        if (stripped[cursor] !== '{') {
-            throw new Error('Filter must be an object like { box: { z: [0, 10] } } or { slices: [0, 2] }');
-        }
-        cursor++; // '{'
-        const displayObj = {};
-        const internalObj = {};
-        skipWS();
-        while (cursor < length && stripped[cursor] !== '}') {
-            const key = parseKey();
-            skipWS();
-            if (stripped[cursor] !== ':') {
-                throw new Error(`Expected ":" after key "${key}"`);
-            }
-            cursor++; // ':'
-            skipWS();
-            if (key === 'box') {
-                if (stripped[cursor] !== '{') {
-                    throw new Error('Filter "box" must be an object with x, y, and/or z ranges');
-                }
-                cursor++; // '{'
-                const boxDisplay = {};
-                const boxInternal = {};
-                skipWS();
-                while (cursor < length && stripped[cursor] !== '}') {
-                    const axisKey = parseKey();
-                    if (axisKey !== 'x' && axisKey !== 'y' && axisKey !== 'z') {
-                        throw new Error(`Unknown box axis "${axisKey}" (expected x, y, or z)`);
-                    }
-                    skipWS();
-                    if (stripped[cursor] !== ':') {
-                        throw new Error(`Expected ":" after box axis "${axisKey}"`);
-                    }
-                    cursor++; // ':'
-                    const items = parseArray('box');
-                    if (items.length !== 2) {
-                        throw new Error(`Filter "box.${axisKey}" must be a 2-element [min, max] array`);
-                    }
-                    boxDisplay[axisKey] = items.map(item => item.display);
-                    boxInternal[axisKey] = items.map(item => item.internal);
-                    skipWS();
-                    if (stripped[cursor] === ',') {
-                        cursor++;
-                        skipWS();
-                        if (stripped[cursor] === '}') break;
-                    } else if (stripped[cursor] !== '}') {
-                        throw new Error(`Expected "," or "}" in box at position ${cursor + 1}`);
-                    }
-                }
-                if (stripped[cursor] !== '}') {
-                    throw new Error('Unterminated "box" object in filter');
-                }
-                cursor++; // '}'
-                displayObj.box = boxDisplay;
-                internalObj.box = boxInternal;
-            } else if (key === 'slices') {
-                const items = parseArray('slices');
-                const sliceDisplay = [];
-                const sliceInternal = [];
-                for (const item of items) {
-                    if (typeof item.internal !== 'number' || !Number.isFinite(item.internal)) {
-                        throw new Error('Filter "slices" entries must evaluate to finite numbers');
-                    }
-                    const rounded = Math.round(item.internal);
-                    if (Math.abs(rounded - item.internal) > COERCE_EPSILON) {
-                        warnings.push(`slices rounded ${formatNumber(item.internal)} → ${rounded}`);
-                    }
-                    sliceDisplay.push(rounded);
-                    sliceInternal.push(rounded);
-                }
-                displayObj.slices = sliceDisplay;
-                internalObj.slices = sliceInternal;
-            } else {
-                throw new Error(`Unsupported filter key "${key}" (expected "box" or "slices")`);
-            }
-            skipWS();
-            if (stripped[cursor] === ',') {
-                cursor++;
-                skipWS();
-                if (stripped[cursor] === '}') break;
-            } else if (stripped[cursor] !== '}') {
-                throw new Error(`Expected "," or "}" at position ${cursor + 1}`);
-            }
-        }
-        if (stripped[cursor] !== '}') {
-            throw new Error('Unterminated object "{" in filter');
-        }
-        cursor++; // '}'
-        skipWS();
-        if (cursor < length) {
-            throw new Error(`Unexpected trailing text "${stripped.slice(cursor, cursor + 16)}" in filter`);
-        }
-        if (!('box' in internalObj) && !('slices' in internalObj)) {
-            throw new Error('Filter must define "box" or "slices"');
-        }
-        return { displayObj, internalObj };
-    }
 
     try {
-        const { displayObj, internalObj } = parseObject();
+        // Statically collect and resolve referenced CAM variables first so errors surface immediately
+        // and references inside lazy `slices(slice, index)` function bodies are tracked as used.
+        const staticRefs = extractFilterVarRefs(filterString, knownNames);
+        for (const varName of staticRefs) {
+            usedVars.add(varName);
+            resolver.resolve(varName, usedVars);
+        }
+
+        // Evaluate all valid non-error variables for this op's tool; unrelated broken variables are skipped
+        // so they do not prevent an otherwise valid filter from evaluating.
+        const varsRaw = {};
+        for (const row of rows) {
+            const name = row.name.trim();
+            if (!name || !IDENT_REGEX.test(name) || RESERVED_VAR_NAMES.has(name) || resolver.duplicates.has(name)) {
+                continue;
+            }
+            try {
+                varsRaw[name] = resolver.resolve(name);
+            } catch {
+                // Referenced broken variables were already rejected in the staticRefs loop above.
+            }
+        }
+
+        // Wrap `vars` in a Proxy so runtime reads during top-level evaluation also record `usedVars`.
+        const varsProxy = new Proxy(varsRaw, {
+            get(target, prop) {
+                if (typeof prop === 'string' && knownNames.has(prop)) {
+                    usedVars.add(prop);
+                    return resolver.resolve(prop, usedVars);
+                }
+                return target[prop];
+            },
+        });
+
+        const bareVarNames = Object.keys(varsRaw).filter(name => !JS_RESERVED_WORDS.has(name));
+        const paramNames = ['vars', 'tool', ...bareVarNames];
+        const paramValues = [
+            varsProxy,
+            toolProps ?? undefined,
+            ...bareVarNames.map(name => varsRaw[name]),
+        ];
+
+        const filterFactory = new Function(...paramNames, `return (\n${filterString}\n);`);
+        const obj = filterFactory(...paramValues);
+
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+            throw new Error('Filter must return an object with "box" and/or "slices"');
+        }
+        if (!('box' in obj) && !('slices' in obj)) {
+            throw new Error('Filter must return an object with "box" and/or "slices"');
+        }
+        if (obj.slices !== undefined && typeof obj.slices !== 'function') {
+            throw new Error('Filter "slices" must be a function, e.g. slices(slice, index) { return ... }');
+        }
+        if (obj.box !== undefined) {
+            if (!obj.box || typeof obj.box !== 'object' || Array.isArray(obj.box)) {
+                throw new Error('Filter "box" must be an object with x, y, and/or z ranges');
+            }
+            for (const [axisKey, range] of Object.entries(obj.box)) {
+                if (axisKey !== 'x' && axisKey !== 'y' && axisKey !== 'z') {
+                    throw new Error(`Unknown box axis "${axisKey}" (expected x, y, or z)`);
+                }
+                if (!Array.isArray(range) || range.length !== 2) {
+                    throw new Error(`Filter "box.${axisKey}" must be a 2-element [min, max] array`);
+                }
+                for (const bound of range) {
+                    if (bound !== null && bound !== undefined && (typeof bound !== 'number' || Number.isNaN(bound))) {
+                        throw new Error(`Filter "box.${axisKey}" bounds must be numbers, null, undefined, or ±Infinity`);
+                    }
+                }
+            }
+        }
+
+        const preview = formatFilterPreview(obj);
         return {
             valid: true,
             empty: false,
-            obj: internalObj,
-            displayObj,
-            warning: warnings.length ? warnings.join('; ') : null,
+            obj,
+            displayObj: obj.box ? { box: obj.box } : null,
+            preview,
+            warning: null,
             error: null,
             usedVars,
         };
@@ -1418,6 +1150,7 @@ export function evaluateFilter(filterLines, settings, op) {
             empty: false,
             obj: null,
             displayObj: null,
+            preview: '',
             warning: null,
             error: error.message || String(error),
             usedVars,
@@ -1425,103 +1158,53 @@ export function evaluateFilter(filterLines, settings, op) {
     }
 }
 
-// ---------- Custom G-Code Macro Analyzer (NO eval) ----------
+// ---------- Custom G-Code Macro Analyzer (jsep, NO eval) ----------
 
 /**
- * Scan a JavaScript-like macro token inside `{...}` in a G-code line, stripping string literals
- * and checking identifiers and `tool.*` / `last_tool.*` member accesses.
+ * Recursively inspect a jsep AST parsed from a `{...}` G-code macro block,
+ * enforcing `tool.<prop>` -> `last_tool.<prop>` rules and validating user variables.
  */
-function analyzeMacroBlock(blockText, resolver, prevToolProps, usedVars, flags) {
-    const trimmed = blockText.trim();
-    if (!trimmed) {
-        throw new Error('Empty gcode macro "{}"');
-    }
+function walkGCodeAst(node, resolver, usedVars, flags) {
+    if (!node) return;
+    switch (node.type) {
+        case 'Compound':
+            throw new Error('Unexpected multiple expressions inside gcode macro');
 
-    let index = 0;
-    const length = trimmed.length;
-    while (index < length) {
-        const ch = trimmed[index];
-        // Skip quoted string literals inside `{...}` (e.g. `{op_type === "rough" ? ... : ...}`).
-        if (ch === '"' || ch === "'" || ch === '`') {
-            const quote = ch;
-            index++;
-            while (index < length) {
-                if (trimmed[index] === '\\') {
-                    index += 2;
-                    continue;
+        case 'Literal':
+        case 'ThisExpression':
+            return;
+
+        case 'MemberExpression': {
+            if (!node.computed && node.object?.type === 'Identifier' && node.property?.type === 'Identifier') {
+                const objectName = node.object.name;
+                const propName = node.property.name;
+                if (objectName === 'tool') {
+                    throw new Error(`Use "last_tool.${propName}" instead of "tool.${propName}" in custom gcode`);
                 }
-                if (trimmed[index] === quote) {
-                    index++;
-                    break;
+                if (objectName === 'last_tool') {
+                    if (!TOOL_PROP_NAMES.has(propName)) {
+                        throw new Error(`Unknown tool property "last_tool.${propName}"`);
+                    }
+                    flags.usesLastTool = true;
+                    return;
                 }
-                index++;
             }
-            continue;
+            walkGCodeAst(node.object, resolver, usedVars, flags);
+            if (node.computed) {
+                walkGCodeAst(node.property, resolver, usedVars, flags);
+            }
+            return;
         }
-        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch === '_') {
-            // Check whether this identifier is preceded by `.` (property name on another object).
-            let prevCursor = index - 1;
-            while (prevCursor >= 0 && /\s/.test(trimmed[prevCursor])) prevCursor--;
-            const isPropertyAccess = prevCursor >= 0 && trimmed[prevCursor] === '.';
 
-            const start = index;
-            while (
-                index < length &&
-                ((trimmed[index] >= 'A' && trimmed[index] <= 'Z') ||
-                    (trimmed[index] >= 'a' && trimmed[index] <= 'z') ||
-                    (trimmed[index] >= '0' && trimmed[index] <= '9') ||
-                    trimmed[index] === '_')
-            ) {
-                index++;
-            }
-            const ident = trimmed.slice(start, index);
-
-            if (isPropertyAccess) {
-                continue;
-            }
-
-            // Look ahead for `.prop` member access on `tool` or `last_tool`.
-            let nextCursor = index;
-            while (nextCursor < length && /\s/.test(trimmed[nextCursor])) nextCursor++;
-            let memberProp = null;
-            if (nextCursor < length && trimmed[nextCursor] === '.') {
-                let propStart = nextCursor + 1;
-                while (propStart < length && /\s/.test(trimmed[propStart])) propStart++;
-                let propEnd = propStart;
-                while (
-                    propEnd < length &&
-                    ((trimmed[propEnd] >= 'A' && trimmed[propEnd] <= 'Z') ||
-                        (trimmed[propEnd] >= 'a' && trimmed[propEnd] <= 'z') ||
-                        (trimmed[propEnd] >= '0' && trimmed[propEnd] <= '9') ||
-                        trimmed[propEnd] === '_')
-                ) {
-                    propEnd++;
-                }
-                if (propEnd > propStart) {
-                    memberProp = trimmed.slice(propStart, propEnd);
-                }
-            }
-
-            if (ident === 'tool' && memberProp !== null) {
-                throw new Error(`Use "last_tool.${memberProp}" instead of "tool.${memberProp}" in custom gcode`);
-            }
-
+        case 'Identifier': {
+            const ident = node.name;
             if (ident === 'last_tool') {
-                if (!memberProp) {
-                    throw new Error('Use a property on "last_tool", e.g. "last_tool.diam" or "last_tool.radius"');
-                }
-                if (!TOOL_PROP_NAMES.has(memberProp)) {
-                    throw new Error(`Unknown tool property "last_tool.${memberProp}"`);
-                }
-                flags.usesLastTool = true;
-                continue;
+                throw new Error('Use a property on "last_tool", e.g. "last_tool.diam" or "last_tool.radius"');
             }
-
             // Bare `{tool}` or any other built-in G-code macro identifier is allowed.
             if (GCODE_BUILTIN_NAMES.has(ident)) {
-                continue;
+                return;
             }
-
             // User-defined variable: resolve to verify validity and capture transitive deps.
             if (resolver.byName.has(ident) || resolver.duplicates.has(ident)) {
                 usedVars.add(ident);
@@ -1530,13 +1213,73 @@ function analyzeMacroBlock(blockText, resolver, prevToolProps, usedVars, flags) 
                 if (depFlags.usesTool || depFlags.usesLastTool) {
                     flags.usesLastTool = true;
                 }
-                continue;
+                return;
             }
-
             throw new Error(`Undefined variable "${ident}" in gcode macro`);
         }
-        index++;
+
+        case 'BinaryExpression':
+            walkGCodeAst(node.left, resolver, usedVars, flags);
+            walkGCodeAst(node.right, resolver, usedVars, flags);
+            return;
+
+        case 'UnaryExpression':
+            walkGCodeAst(node.argument, resolver, usedVars, flags);
+            return;
+
+        case 'CallExpression':
+            walkGCodeAst(node.callee, resolver, usedVars, flags);
+            for (const arg of node.arguments || []) {
+                walkGCodeAst(arg, resolver, usedVars, flags);
+            }
+            return;
+
+        case 'ConditionalExpression':
+            walkGCodeAst(node.test, resolver, usedVars, flags);
+            walkGCodeAst(node.consequent, resolver, usedVars, flags);
+            walkGCodeAst(node.alternate, resolver, usedVars, flags);
+            return;
+
+        case 'ArrayExpression':
+            for (const elem of node.elements || []) {
+                walkGCodeAst(elem, resolver, usedVars, flags);
+            }
+            return;
+
+        case 'ObjectExpression':
+            for (const prop of node.properties || []) {
+                walkGCodeAst(prop, resolver, usedVars, flags);
+            }
+            return;
+
+        case 'Property':
+            if (node.computed) {
+                walkGCodeAst(node.key, resolver, usedVars, flags);
+            }
+            walkGCodeAst(node.value, resolver, usedVars, flags);
+            return;
+
+        case 'SequenceExpression':
+            for (const expr of node.expressions || []) {
+                walkGCodeAst(expr, resolver, usedVars, flags);
+            }
+            return;
+
+        default:
+            throw new Error(`Unsupported syntax "${node.type}" in gcode macro`);
     }
+}
+
+/**
+ * Parse and validate a JavaScript-like macro token inside `{...}` in a G-code line using jsep.
+ */
+function analyzeMacroBlock(blockText, resolver, prevToolProps, usedVars, flags) {
+    const trimmed = blockText.trim();
+    if (!trimmed) {
+        throw new Error('Empty gcode macro "{}"');
+    }
+    const ast = jsep(trimmed);
+    walkGCodeAst(ast, resolver, usedVars, flags);
 }
 
 /**
@@ -1626,10 +1369,90 @@ export function analyzeGCodeLines(lines, settings, prevToolId = null, opts = {})
 // ---------- Operation Variable Usage Analysis ----------
 
 /**
+ * Walk a jsep AST and collect known variable names referenced directly (skipping constants,
+ * reserved names, function callees, object keys, and `.prop` member names except `vars.<name>`).
+ */
+function collectAstVarRefs(node, knownNames, refs, { allowVarsPrefix = false, excludedNames = RESERVED_VAR_NAMES, inspectExprStrings = false } = {}) {
+    if (!node) return;
+    switch (node.type) {
+        case 'Literal':
+            if (inspectExprStrings && typeof node.value === 'string' && isExpression(node.value.trim())) {
+                for (const name of extractDirectVarRefs(node.value.trim().slice(1), knownNames, allowVarsPrefix)) {
+                    refs.add(name);
+                }
+            }
+            return;
+        case 'Identifier':
+            if (knownNames.has(node.name) && !excludedNames.has(node.name)) {
+                refs.add(node.name);
+            }
+            return;
+        case 'MemberExpression':
+            if (!node.computed && allowVarsPrefix && node.object?.type === 'Identifier' && node.object.name === 'vars' && node.property?.type === 'Identifier') {
+                if (knownNames.has(node.property.name) && !excludedNames.has(node.property.name)) {
+                    refs.add(node.property.name);
+                }
+                return;
+            }
+            collectAstVarRefs(node.object, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            if (node.computed) {
+                collectAstVarRefs(node.property, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            }
+            return;
+        case 'CallExpression':
+            // Skip non-computed identifier callee (function name) and inspect arguments only.
+            if (node.callee?.type !== 'Identifier') {
+                collectAstVarRefs(node.callee, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            }
+            for (const arg of node.arguments || []) {
+                collectAstVarRefs(arg, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            }
+            return;
+        case 'BinaryExpression':
+            collectAstVarRefs(node.left, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            collectAstVarRefs(node.right, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            return;
+        case 'UnaryExpression':
+            collectAstVarRefs(node.argument, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            return;
+        case 'ConditionalExpression':
+            collectAstVarRefs(node.test, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            collectAstVarRefs(node.consequent, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            collectAstVarRefs(node.alternate, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            return;
+        case 'ArrayExpression':
+            for (const elem of node.elements || []) {
+                collectAstVarRefs(elem, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            }
+            return;
+        case 'ObjectExpression':
+            for (const prop of node.properties || []) {
+                collectAstVarRefs(prop, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            }
+            return;
+        case 'Property':
+            if (node.computed) {
+                collectAstVarRefs(node.key, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            }
+            collectAstVarRefs(node.value, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            return;
+        case 'SequenceExpression':
+        case 'Compound': {
+            const list = node.expressions || node.body || [];
+            for (const child of list) {
+                collectAstVarRefs(child, knownNames, refs, { allowVarsPrefix, excludedNames, inspectExprStrings });
+            }
+            return;
+        }
+        default:
+            return;
+    }
+}
+
+/**
  * Extract identifier names referenced directly as variables inside a math expression string
- * (without leading `=`), skipping constants, function calls, and `.prop` member names
- * (except `vars.<name>` when `allowVarsPrefix` is true).
- * Falls back to a safe token/regex scan if strict tokenization fails on an incomplete edit.
+ * (without leading `=`), walking the jsep AST when valid and falling back to a compact regex
+ * scan if jsep throws on an incomplete/broken edit.
  */
 function extractDirectVarRefs(rawExpr, knownNames, allowVarsPrefix = false) {
     const refs = new Set();
@@ -1637,36 +1460,9 @@ function extractDirectVarRefs(rawExpr, knownNames, allowVarsPrefix = false) {
     if (!text) {
         return refs;
     }
-
     try {
-        const tokens = tokenizeExpression(text);
-        for (let i = 0; i < tokens.length; i++) {
-            const token = tokens[i];
-            if (token.type !== 'ident') continue;
-
-            const prev = tokens[i - 1];
-            const next = tokens[i + 1];
-
-            // Skip property names after `.` (handled by their owner token below).
-            if (prev?.type === 'punct' && prev.value === '.') continue;
-            // Skip function calls like `sin(...)`.
-            if (next?.type === 'punct' && next.value === '(') continue;
-
-            // Support `vars.<name>` in filter expressions.
-            if (token.value === 'vars' && allowVarsPrefix && next?.type === 'punct' && next.value === '.') {
-                const prop = tokens[i + 2];
-                if (prop?.type === 'ident' && knownNames.has(prop.value) && !RESERVED_VAR_NAMES.has(prop.value)) {
-                    refs.add(prop.value);
-                }
-                continue;
-            }
-            if (RESERVED_VAR_NAMES.has(token.value)) continue;
-            if (knownNames.has(token.value)) {
-                refs.add(token.value);
-            }
-        }
+        collectAstVarRefs(jsep(text), knownNames, refs, { allowVarsPrefix });
     } catch {
-        // Fallback scan for partial/broken expressions (e.g. stray character after a valid ref).
         const identMatches = text.matchAll(/(?:\bvars\s*\.\s*([A-Za-z_][A-Za-z0-9_]*))|(?<!\.)\b([A-Za-z_][A-Za-z0-9_]*)\b(?!\s*\()/g);
         for (const match of identMatches) {
             const candidate = match[1] || match[2];
@@ -1679,33 +1475,24 @@ function extractDirectVarRefs(rawExpr, knownNames, allowVarsPrefix = false) {
 }
 
 /**
- * Fallback scanner for declarative filter text when strict parsing fails partway through.
- * Strips `//` comments, collects quoted `"=..."` expressions, skips object keys before `:`,
- * and records any known variable names referenced inside the filter.
+ * Extract known variable names referenced inside a JavaScript filter string (including inside
+ * `slices(slice, index)` function bodies). Strips block/line comments and quoted strings,
+ * ignoring object keys (`ident:`), method headers (`ident(...) {`), and `.prop` accesses
+ * other than `vars.<name>`.
  */
 function extractFilterVarRefs(filterLines, knownNames) {
     const refs = new Set();
     const rawText = Array.isArray(filterLines)
         ? filterLines.map(line => String(line ?? '')).join('\n')
         : String(filterLines ?? '');
-    const stripped = rawText.replace(/\/\/[^\n]*/g, '');
-    if (!stripped.trim()) {
+    const withoutComments = rawText
+        .replace(/\/\*[\s\S]*?\*\//g, ' ')
+        .replace(/\/\/[^\n]*/g, ' ');
+    if (!withoutComments.trim()) {
         return refs;
     }
-
-    // Replace quoted string literals: inspect `"=..."` expressions and blank out plain strings.
-    const withoutStrings = stripped.replace(/(["'])(?:\\.|(?!\1).)*\1/g, (quoted) => {
-        const inner = quoted.slice(1, -1).trim();
-        if (isExpression(inner)) {
-            for (const name of extractDirectVarRefs(inner.slice(1), knownNames, true)) {
-                refs.add(name);
-            }
-        }
-        return ' ';
-    });
-
-    // Scan remaining text, ignoring object keys (`ident:`), property names (`.ident`), and calls (`ident(`).
-    const identMatches = withoutStrings.matchAll(/(?:\bvars\s*\.\s*([A-Za-z_][A-Za-z0-9_]*))|(?<!\.)\b([A-Za-z_][A-Za-z0-9_]*)\b(?!\s*[:(])/g);
+    const withoutStrings = withoutComments.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, ' ');
+    const identMatches = withoutStrings.matchAll(/(?:\bvars\s*\.\s*([A-Za-z_][A-Za-z0-9_]*))|(?<!\.)\b([A-Za-z_][A-Za-z0-9_]*)\b(?!\s*(?::|\([^)]*\)\s*\{))/g);
     for (const match of identMatches) {
         const candidate = match[1] || match[2];
         if (candidate && knownNames.has(candidate) && !RESERVED_VAR_NAMES.has(candidate)) {
@@ -1716,8 +1503,8 @@ function extractFilterVarRefs(filterLines, knownNames) {
 }
 
 /**
- * Fallback scanner for `{...}` blocks inside custom G-code/laser scripts so references
- * in other lines/blocks remain marked as used even when one macro block has an error.
+ * Extract known variable names from `{...}` blocks inside custom G-code/laser scripts so
+ * valid references in other blocks still count as used even when one macro block has an error.
  */
 function extractGCodeVarRefs(scriptVal, knownNames) {
     const refs = new Set();
@@ -1726,16 +1513,22 @@ function extractGCodeVarRefs(scriptVal, knownNames) {
         : typeof scriptVal === 'string' && scriptVal.length
             ? scriptVal.split('\n')
             : [];
+    const excludedNames = new Set([...RESERVED_VAR_NAMES, ...GCODE_BUILTIN_NAMES]);
     for (const line of lineList) {
         const blockMatches = line.matchAll(/\{([^}]*)\}/g);
         for (const match of blockMatches) {
-            // Blank out quoted string literals inside `{...}` before scanning identifiers.
-            const body = match[1].replace(/(["'`])(?:\\.|(?!\1).)*\1/g, ' ');
-            const identMatches = body.matchAll(/(?<!\.)\b([A-Za-z_][A-Za-z0-9_]*)\b(?!\s*\()/g);
-            for (const identMatch of identMatches) {
-                const ident = identMatch[1];
-                if (ident && knownNames.has(ident) && !RESERVED_VAR_NAMES.has(ident) && !GCODE_BUILTIN_NAMES.has(ident)) {
-                    refs.add(ident);
+            const body = match[1].trim();
+            if (!body) continue;
+            try {
+                collectAstVarRefs(jsep(body), knownNames, refs, { excludedNames });
+            } catch {
+                const stripped = body.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, ' ');
+                const identMatches = stripped.matchAll(/(?<!\.)\b([A-Za-z_][A-Za-z0-9_]*)\b(?!\s*\()/g);
+                for (const identMatch of identMatches) {
+                    const ident = identMatch[1];
+                    if (ident && knownNames.has(ident) && !excludedNames.has(ident)) {
+                        refs.add(ident);
+                    }
                 }
             }
         }
@@ -1811,7 +1604,7 @@ export function getUsedVariableNames(settings) {
             }
         }
 
-        // 2. Declarative contour / lathe filter box.
+        // 2. JavaScript contour / lathe filter box or slices() callback.
         if ((op.type === 'contour' || op.type === 'lathe') && op.filter) {
             const filterResult = evaluateFilter(op.filter, settings, op);
             for (const depName of filterResult.usedVars) {
@@ -1887,7 +1680,7 @@ export function getPrecedingToolId(ops, opIndex) {
 }
 
 /**
- * Validate all expression fields, declarative `filter`, and gcode scripts on a single CAM op.
+ * Validate all expression fields, `filter`, and gcode scripts on a single CAM op.
  */
 export function validateOp(op, settings, prevToolId = null) {
     const errors = [];

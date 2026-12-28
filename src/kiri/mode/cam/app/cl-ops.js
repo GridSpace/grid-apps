@@ -89,10 +89,10 @@ function opGCode(label, field = 'gcode') {
                 c_gcode_status.textContent = '';
                 c_gcode_status.className = 'cam-gcode-status';
             } else if (result.warning) {
-                c_gcode_status.textContent = `${result.warning} → ${JSON.stringify(result.displayObj)}`;
+                c_gcode_status.textContent = `${result.warning} → ${result.preview || JSON.stringify(result.displayObj)}`;
                 c_gcode_status.className = 'cam-gcode-status expr-warn';
             } else {
-                c_gcode_status.textContent = `→ ${JSON.stringify(result.displayObj)}`;
+                c_gcode_status.textContent = `→ ${result.preview || JSON.stringify(result.displayObj)}`;
                 c_gcode_status.className = 'cam-gcode-status';
             }
         } else {

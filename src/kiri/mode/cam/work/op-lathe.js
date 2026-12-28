@@ -6,17 +6,23 @@ import { newPoint } from '../../../../geo/point.js';
 import { evaluateFilter } from '../core/vars.js';
 
 function createFilter(op, settings) {
+    let ok = () => true;
     let filter = slices => slices;
     const resolved = op._resolvedFilter ?? (op.filter?.length ? evaluateFilter(op.filter, settings, op).obj : null);
     if (!resolved) {
         return filter;
     }
-    if (Array.isArray(resolved?.slices)) {
-        const allowed = new Set(resolved.slices.filter(v => Number.isInteger(v)));
-        filter = slices => slices.filter((_slice, index) => allowed.has(index));
-    } else {
-        console.log('unsupported lathe filter (legacy JS slice callbacks are disabled)', op.filter);
-    }
+    const accept = [];
+    let index = 0;
+    let sl_fn = typeof resolved?.slices === 'function' ? resolved.slices : ok;
+    filter = function (slices) {
+        for (let slice of slices) {
+            if (sl_fn(slice, index++)) {
+                accept.push(slice);
+            }
+        }
+        return accept;
+    };
     return filter;
 }
 

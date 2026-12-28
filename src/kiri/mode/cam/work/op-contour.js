@@ -49,44 +49,49 @@ function createFilter(op, settings, origin, axis) {
         return filter;
     }
     let box = resolved?.box;
-    if (!box || typeof box !== 'object') {
-        console.log('unsupported contour filter (legacy JS slice callbacks are disabled)', op.filter);
+    let slice_fn = typeof resolved?.slices === 'function' ? resolved.slices : null;
+    if (!box && !slice_fn) {
         return filter;
     }
-    let x = normalizeRange(box.x);
-    let y = normalizeRange(box.y);
-    let z = normalizeRange(box.z);
+    let x = normalizeRange(box?.x);
+    let y = normalizeRange(box?.y);
+    let z = normalizeRange(box?.z);
+    let index = 0;
     const accept = [];
     filter = function (slices) {
         for (let slice of slices.filter(s => s.camLines)) {
-            let nextLines = [];
-            // slice.z = x when axis = y
-            // slice.z = y when axis = x
-            if (axis === 'x') {
-                let sy = slice.z + safeOrigin.y;
-                if (sy >= y[0] && sy <= y[1]) {
-                    for (let p of slice.camLines) {
-                        // Split into contiguous runs so excluded gaps are never bridged.
-                        nextLines.push(...splitByPredicate(p.points, pt =>
-                            pt.x - safeOrigin.x >= x[0] && pt.x - safeOrigin.x <= x[1] &&
-                            pt.z - safeOrigin.z >= z[0] && pt.z - safeOrigin.z <= z[1]
-                        ));
-                    }
-                }
-            } else {
-                let sx = slice.z - safeOrigin.x;
-                if (sx >= x[0] && sx <= x[1]) {
-                    for (let p of slice.camLines) {
-                        nextLines.push(...splitByPredicate(p.points, pt =>
-                            pt.y + safeOrigin.y >= y[0] && pt.y + safeOrigin.y <= y[1] &&
-                            pt.z - safeOrigin.z >= z[0] && pt.z - safeOrigin.z <= z[1]
-                        ));
-                    }
-                }
-            }
-            if (nextLines.length) {
-                slice.camLines = nextLines;
+            if (slice_fn && slice_fn(slice, index++)) {
                 accept.push(slice);
+            } else if (box) {
+                let nextLines = [];
+                // slice.z = x when axis = y
+                // slice.z = y when axis = x
+                if (axis === 'x') {
+                    let sy = slice.z + safeOrigin.y;
+                    if (sy >= y[0] && sy <= y[1]) {
+                        for (let p of slice.camLines) {
+                            // Split into contiguous runs so excluded gaps are never bridged.
+                            nextLines.push(...splitByPredicate(p.points, pt =>
+                                pt.x - safeOrigin.x >= x[0] && pt.x - safeOrigin.x <= x[1] &&
+                                pt.z - safeOrigin.z >= z[0] && pt.z - safeOrigin.z <= z[1]
+                            ));
+                        }
+                    }
+                } else {
+                    let sx = slice.z - safeOrigin.x;
+                    if (sx >= x[0] && sx <= x[1]) {
+                        for (let p of slice.camLines) {
+                            nextLines.push(...splitByPredicate(p.points, pt =>
+                                pt.y + safeOrigin.y >= y[0] && pt.y + safeOrigin.y <= y[1] &&
+                                pt.z - safeOrigin.z >= z[0] && pt.z - safeOrigin.z <= z[1]
+                            ));
+                        }
+                    }
+                }
+                if (nextLines.length) {
+                    slice.camLines = nextLines;
+                    accept.push(slice);
+                }
             }
         }
         return accept;

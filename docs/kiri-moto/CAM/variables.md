@@ -4,7 +4,7 @@ description: Using variables, math expressions, tool properties, and G-code temp
 
 # Variables & Expressions
 
-CAM mode supports user-defined variables and safe mathematical expressions across operation numeric fields, declarative contour/lathe filters, and custom G-code macros. Variables let you parameterize stepdowns, stepovers, feeds, stock clearances, and tool-relative cuts in one place instead of editing every operation individually.
+CAM mode supports user-defined variables and safe mathematical expressions across operation numeric fields, contour/lathe filters, and custom G-code macros. Variables let you parameterize stepdowns, stepovers, feeds, stock clearances, and tool-relative cuts in one place instead of editing every operation individually.
 
 ![CAM Variables pane and Rough operation popup showing live expression previews](/img/CAM/variables/hero-overview.png)
 
@@ -77,7 +77,7 @@ Prefix any expression with a leading `=` in either a variable's value box or any
 
 - Plain numbers (without `=`) continue to work normally.
 - Left-sidebar CAM settings (Stock, Limits, Tabs, Origin, Output, Expert) remain plain numbers.
-- Expressions are evaluated by a safe recursive-descent math parser (no JavaScript `eval()`).
+- Expressions are evaluated by a safe math expression parser (powered by `jsep`, with no JavaScript `eval()`).
 
 ### Operators & Precedence
 
@@ -151,10 +151,6 @@ Expressions in operation fields and global variable definitions can read geometr
 | `tool.taper_tip`, `tool.tip_diam` | length | Tapered tool tip diameter |
 | `tool.taper_angle` | degrees | Taper angle (when tapered) |
 | `tool.drill_tip_len` | length | Drill point tip length |
-| `tool.neck_diam` | length | Threadmill neck diameter |
-| `tool.thread_angle` | degrees | Threadmill tooth included angle |
-| `tool.thread_teeth` | count | Number of teeth on a threadmill |
-| `tool.thread_pitch` | length | Threadmill tooth pitch |
 | `tool.number` | integer | Tool number (`T#`) |
 
 ### Per-Op Evaluation
@@ -178,7 +174,7 @@ Examples (with a 6 mm endmill in a millimeter workspace):
 - Expressions, variables, and `tool.*` length properties always evaluate in the active workspace display units (**mm** or **in**, set in Preferences → Units).
 - Tool geometry converts automatically between metric/imperial tools and metric/imperial workspaces (for example, a 1/4″ imperial tool reports `tool.diam = 6.35` in a millimeter workspace and `0.25` in an inch workspace).
 - Operation fields representing lengths or feeds (e.g., `step down`, `leave`, `feed`, `plunge`, `tolerance`, `top`/`bottom`) scale the evaluated display value to internal millimeters before slicing, matching plain numeric inputs.
-- Unitless fields (`step` fraction, `spindle`, `angle`, `passes`, `repeat`, `count`, `dwell`, `power`) are not scaled.
+- Unitless fields (`step` fraction, `spindle`, `angle`, `steps`, `repeat`, `count`, `dwell`, `power`) are not scaled.
 
 Example comparing the same expression (`=tool.diam * 0.5`) on a `rough` operation using a 1/4″ imperial endmill:
 
@@ -246,28 +242,29 @@ The `gcode` editor modal validates macros live as you type and displays errors, 
 
 ## Contour & Lathe `filter` Box
 
-The `filter` dialog on `contour` and `lathe` operations uses a safe declarative object format (arbitrary JavaScript `eval()` is disabled):
+The `filter` dialog on `contour` and `lathe` operations evaluates JavaScript filter objects (via `new Function`, matching Kiri:Moto's original `eval()` behavior) so both bounding boxes and custom `slices(slice, index)` callback functions are supported:
 
-- **Contour**: `{ box: { x: [min, max], y: [min, max], z: [min, max] } }` (any subset of `x`, `y`, `z`).
-- **Lathe**: `{ slices: [index0, index1, ...] }`.
+- **`contour`**: `{ box: { x: [min, max], y: [min, max], z: [min, max] } }` (any subset of `x`, `y`, `z`, with `null`/`undefined`/`±Infinity` for open bounds) and/or `{ slices(slice, index) { return ...; } }`.
+- **`lathe`**: `{ slices(slice, index) { return ...; } }`.
 
-![Contour Layer Filter dialog showing a declarative box filter and its live evaluated preview](/img/CAM/variables/filter-box.png)
+![Contour Layer Filter dialog showing a box filter and its live evaluated preview](/img/CAM/variables/filter-box.png)
 
-Inside `box` and `slices` arrays, entries may be:
+CAM variables and tool geometry are injected into the filter scope in active workspace units:
 
-- Plain number literals (kept in raw mm for `box`, preserving compatibility with existing filters).
-- `null`, `undefined`, `Infinity`, or `-Infinity` for open `box` bounds.
-- Safe math expressions — unquoted or as quoted `"=..."` strings — with access to `vars.<name>`, bare `<name>`, and `tool.<property>` (using the operation's tool).
+- Access user-defined variables as `vars.<name>` or bare `<name>` (variables whose names collide with JavaScript reserved words remain accessible via `vars.<name>`).
+- Access the operation's tool geometry via `tool.<property>`.
+- Because Kiri:Moto's internal `box` bounds and `slice` coordinates are always in **millimeters**, multiply workspace-unit values by `25.4` when working in inches.
+- The Filter modal validates syntax, referenced variables, and return shape live and displays the evaluated preview underneath (`→ {"box":{...}}` or `→ slices(slice, index) function`).
 
-Expression values inside `box` scale from active workspace units to internal millimeters; `slices` entries round to integers and show a **yellow warning** if rounding changes a value. The Filter modal validates live and shows the resolved preview underneath.
+Example `slices(slice, index)` callback using CAM variables:
 
-Example lathe slice filter:
-
-```text
-{ slices: [0, 2, slice_end] }
+```javascript
+{
+  slices(slice, index) {
+    return index >= min_slice && index <= max_slice;
+  }
+}
 ```
-
-If `slice_end` is `4.6`, the preview shows `slices rounded 4.6 → 5 → {"slices":[0,2,5]}` in yellow.
 
 ---
 
@@ -353,15 +350,15 @@ Shows a yellow warning that custom G-code tool changes are not tracked, and emit
 
 ### 3. Parametric `contour` Filter Box
 
-Define `xmin = 1` and `xmax = 2` (inch workspace, 1/4″ endmill), then enter in the `contour` **filter** box:
+Define `xmin = 10` and `xmax = 40` (millimeter workspace, 6 mm endmill), then enter in the `contour` **filter** box:
 
-```text
+```javascript
 {
   box: {
     x: [vars.xmin, xmax + tool.radius],
-    z: ["=0.5", null]
+    z: [-10, null]
   }
 }
 ```
 
-Evaluates in inches for preview (`x: [1, 2.125]`, `z: [0.5, null]`) and scales expression entries to millimeters during slicing (`x: [25.4, 53.975]`, `z: [12.7, null]`).
+Evaluates to `{"box":{"x":[10,43],"z":[-10,null]}}` (`xmax + tool.radius = 40 + 3 = 43`). If your workspace is in inches, multiply length expressions by `25.4` because Kiri:Moto's internal `box` and `slice` coordinates are in millimeters.
