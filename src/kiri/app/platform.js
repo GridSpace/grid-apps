@@ -690,6 +690,21 @@ function platformDelete(widget, defer) {
         api.event.emit('widget.delete', widget);
         return;
     }
+    // Cancel any pending debounced state save so a deleted widget cannot
+    // re-persist stale data after workspace clear or save.
+    if (widget._save_timer) {
+        clearTimeout(widget._save_timer);
+        widget._save_timer = undefined;
+    }
+    // Drop the widget from any pending deferred batch-add queue so a deleted
+    // widget is not re-processed after the 150ms batch timer fires.
+    if (deferred.length) {
+        deferred = deferred.filter(record => record.widget !== widget);
+        if (deferred.length === 0) {
+            clearTimeout(deferTimeout);
+            deferTimeout = undefined;
+        }
+    }
     api.client.clear(widget);
     api.widgets.remove(widget);
     api.selection.remove(widget);
@@ -714,6 +729,9 @@ function delete_post() {
     }
     space.update();
     platform.update_selected();
+    // Refresh size/scale UI fields immediately when widgets are deleted
+    // directly without going through deselect().
+    api.selection.update_info();
     if (api.feature.drop_layout) {
         platform.layout();
     }
@@ -819,7 +837,11 @@ function changed() {
  */
 function select_all() {
     api.widgets.each(widget => {
-        platform.select(widget, true, false)
+        // Guard against toggling already-selected widgets off because
+        // platform.select() interprets shift=true as a toggle.
+        if (!api.selection.contains(widget)) {
+            platform.select(widget, true, false);
+        }
     });
 }
 

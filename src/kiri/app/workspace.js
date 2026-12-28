@@ -5,7 +5,6 @@ import { api } from './api.js';
 import { local as SDB } from '../../data/local.js';
 import { openFiles } from './files.js';
 import { platform } from './platform.js';
-import { selection } from './selected.js';
 import { settings } from './conf/manager.js';
 import { space as SPACE } from '../../moto/space.js';
 import { utils } from '../core/utils.js';
@@ -112,6 +111,12 @@ function set_focus(sel, point) {
  * @param {boolean} [quiet] - Suppress "workspace saved" alert
  */
 function save(quiet) {
+    // Cancel any pending debounced auto-save so an immediate save (such as
+    // platform.clear()) is not redundantly repeated a second later.
+    if (autoSaveTimer) {
+        clearTimeout(autoSaveTimer);
+        autoSaveTimer = null;
+    }
     api.conf.save();
     const newWidgets = [];
     const oldWidgets = js2o(SDB.getItem('ws-widgets'), []);
@@ -209,13 +214,21 @@ function restore(ondone, skip_widget_load) {
 
 /**
  * Clear all widgets from workspace.
- * Clears worker cache/memory, selects all widgets, and deletes them.
+ * Cancels active interactive tools, returns to arrange view, clears worker
+ * cache/memory, and deletes all widgets directly regardless of selection or visibility.
  */
 function clear() {
+    // Cancel active interactive tools (origin/tab/trace/surface/hole/helical/z-plane,
+    // FDM support painting, face tools, WEDM surface select) before deleting widgets
+    // so per-widget scene overlays (e.g. origin boxes) are removed cleanly.
+    api.event.emit('key.esc');
+    // Return to arrange view to tear down slice/preview/animation visuals,
+    // synthetic CAM tab widgets, sliders, and forced preview bounds.
+    api.view.set_arrange();
     // free up worker cache/mem
     api.client.clear();
-    platform.select_all();
-    platform.delete(selection.meshes());
+    // Delete all widgets directly regardless of selection or visibility state.
+    platform.delete(api.widgets.all());
 }
 
 /**

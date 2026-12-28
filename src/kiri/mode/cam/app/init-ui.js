@@ -286,6 +286,12 @@ export const opAdd = (rec) => {
 const opDel = (rec) => {
     if (!env.isCamMode) return;
     clearPops();
+    // Clear popped-op tracking when deleting the active op so settings.saved
+    // does not suppress future opRender() updates.
+    if (env.poppedRec === rec) {
+        env.poppedRec = undefined;
+        env.hoveredOp = undefined;
+    }
     let oplist = env.current.process.ops;
     let pos = oplist.indexOf(rec);
     if (pos >= 0) {
@@ -669,6 +675,9 @@ export function init() {
         if (!env.isCamMode) {
             clearPops();
             tabClear();
+            // No op popup interaction can remain active outside CAM mode.
+            env.poppedRec = undefined;
+            env.hoveredOp = undefined;
         }
         // do not persist traces across page reloads
         traceClear();
@@ -683,6 +692,10 @@ export function init() {
         env.isAnimate = (mode === VIEWS.ANIMATE);
         animFn().animate_clear(api);
         clearPops();
+        // Reset active op tracking when changing views so subsequent settings.saved
+        // events (e.g. from File -> New / platform.clear()) always re-render #oplist.
+        env.poppedRec = undefined;
+        env.hoveredOp = undefined;
         if (env.isCamMode && env.isPreview) {
             WIDGETS.setAxisIndex(0);
         }
