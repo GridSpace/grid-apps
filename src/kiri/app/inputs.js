@@ -425,7 +425,10 @@ function toFloat() {
         return expr;
     }
     let nv = this.value !== '' ? parseFloat(this.value) : null;
+    // Coerce invalid non-expression strings (e.g. pasted text) to 0 instead of NaN.
+    if (nv !== null && isNaN(nv)) nv = 0;
     if (nv !== null && this.bound) nv = this.bound(nv);
+    if (Object.is(nv, -0)) nv = 0;
     this.value = nv;
     if (this.setv) {
         return this.setv(nv * units);
@@ -460,8 +463,11 @@ function toDegsFloat(){
         return expr;
     }
     let nv = this.value !== '' ? parseFloat(this.value) : null;
-    if (nv !== null && this.bound) nv = this.bound(nv);
-    nv = (nv+360)% 360; // bound the val to 0-359.99
+    // Coerce empty or invalid non-expression input to 0 so angles stay finite.
+    if (nv === null || isNaN(nv)) nv = 0;
+    if (this.bound) nv = this.bound(nv);
+    nv = ((nv % 360) + 360) % 360; // bound the val to 0-359.99
+    if (Object.is(nv, -0)) nv = 0;
     this.value = nv;
     if (this.setv) {
         return this.setv(nv);
@@ -823,6 +829,32 @@ function newInput(label, opt = {}) {
                 if (key !== 'Escape') {
                     event.stopPropagation();
                 }
+                // Allow free-form editing once the value starts with '=' (or while typing '='),
+                // plus clipboard/shortcut chords. Otherwise restrict to numeric/navigation keys
+                // so plain fields cannot accept letters unless they are expressions.
+                if (
+                    opt.text ||
+                    key === '=' ||
+                    ip.value.trimStart().startsWith('=') ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    (key >= '0' && key <= '9') ||
+                    key === '.' ||
+                    key === '-' ||
+                    key === 'Backspace' ||
+                    key === 'Delete' ||
+                    key === 'ArrowLeft' ||
+                    key === 'ArrowRight' ||
+                    key === 'Home' ||
+                    key === 'End' ||
+                    key === 'Tab' ||
+                    key === 'Enter' ||
+                    key === 'Escape' ||
+                    (key === ',' && opt.comma)
+                ) {
+                    return;
+                }
+                event.preventDefault();
                 return;
             }
             if (

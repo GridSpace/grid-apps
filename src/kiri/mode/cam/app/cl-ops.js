@@ -5,6 +5,7 @@ import { api } from '../../../app/api.js';
 import { env, opRender, refreshOpStatuses } from './init-ui.js';
 import { Tool } from '../core/tool.js';
 import {
+    OP_FIELD_META,
     analyzeGCodeLines,
     evalOpNumeric,
     evaluateFilter,
@@ -12,6 +13,7 @@ import {
     formatNumber,
     getPrecedingToolId,
     isExpression,
+    parsePlainOpInput,
 } from '../core/vars.js';
 import { opFlip } from './cl-flip.js';
 import { selectHoles } from './cl-hole.js';
@@ -152,6 +154,7 @@ export function createPopOp(type, map) {
         div: UC.newElement('div', { id: `${type}-op`, class: "cam-pop-op" }),
         use: (rec) => {
             op.rec = rec;
+            const numericMeta = OP_FIELD_META[rec.type] || {};
             for (let [key, val] of Object.entries(op.inputs)) {
                 let type = val.type;
                 let from = map[key];
@@ -165,6 +168,18 @@ export function createPopOp(type, map) {
                     } else {
                         console.log('error', { key, val, type, from });
                     }
+                }
+                // Sanitize stale non-'=' strings left on numeric op fields by older saves.
+                if (key in numericMeta && typeof rec[key] === 'string' && !isExpression(rec[key])) {
+                    const trimmed = rec[key].trim();
+                    const parsed = trimmed === '' ? 0 : Number(trimmed);
+                    let sanitized = Number.isFinite(parsed)
+                        ? (numericMeta[key].type === 'int' ? Math.round(parsed) : parsed)
+                        : 0;
+                    if (val.bound) {
+                        sanitized = val.bound(sanitized);
+                    }
+                    rec[key] = Object.is(sanitized, -0) ? 0 : sanitized;
                 }
             }
             api.util.rec2ui(rec, op.inputs);
@@ -181,13 +196,28 @@ export function createPopOp(type, map) {
             const rawVal = inp.value;
             const preview = inp.exprPreview;
             if (!isExpression(rawVal)) {
-                inp.classList.remove('expr-active', 'expr-error', 'expr-warn');
-                inp.title = '';
-                if (preview) {
-                    preview.textContent = '';
-                    preview.title = '';
-                    preview.classList.add('hide');
-                    preview.classList.remove('expr-error', 'expr-warn');
+                const trimmed = typeof rawVal === 'string' ? rawVal.trim() : '';
+                const isPartialNumeric = trimmed === '' || /^[-+]?(?:\d*\.?\d*)$/.test(trimmed);
+                if (!isPartialNumeric) {
+                    const msg = 'Enter a number or an expression starting with "="';
+                    inp.classList.remove('expr-active', 'expr-warn');
+                    inp.classList.add('expr-error');
+                    inp.title = msg;
+                    if (preview) {
+                        preview.textContent = msg;
+                        preview.title = msg;
+                        preview.classList.remove('hide', 'expr-warn');
+                        preview.classList.add('expr-error');
+                    }
+                } else {
+                    inp.classList.remove('expr-active', 'expr-error', 'expr-warn');
+                    inp.title = '';
+                    if (preview) {
+                        preview.textContent = '';
+                        preview.title = '';
+                        preview.classList.add('hide');
+                        preview.classList.remove('expr-error', 'expr-warn');
+                    }
                 }
                 return;
             }
@@ -229,7 +259,17 @@ export function createPopOp(type, map) {
             }
             for (const [key, el] of Object.entries(op.inputs)) {
                 if (el === inp) {
-                    op.rec[key] = inp.value;
+                    if (isExpression(inp.value)) {
+                        op.rec[key] = inp.value;
+                    } else {
+                        // Never store a raw non-'=' string on numeric op fields.
+                        const parsed = parsePlainOpInput(op.rec.type, key, inp.value, conf.get(), el.bound);
+                        if (parsed !== undefined) {
+                            op.rec[key] = parsed;
+                        } else if (typeof op.rec[key] === 'string') {
+                            op.rec[key] = el.bound ? el.bound(0) : 0;
+                        }
+                    }
                     op.validateInput(key, inp);
                     api.function.clear_progress();
                     refreshOpStatuses();

@@ -218,7 +218,9 @@ function updateSettingsFromFields(setrec, uirec = api.ui, changes) {
         if (lastChange === uie) {
             if (changes) changes[key] = nval;
         }
-        if (!areEqual(setrec[key], nval)) {
+        // Enforce strict type equality so stale numeric strings (e.g. "0") are replaced
+        // by converted numbers instead of skipped by loose `==` inside areEqual().
+        if (typeof setrec[key] !== typeof nval || !areEqual(setrec[key], nval)) {
             setrec[key] = nval;
             if (changes) {
                 changes[key] = nval;

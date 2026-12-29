@@ -970,6 +970,108 @@ export function evaluateOpField(op, fieldName, rawVal, settings, fieldSpecOverri
 }
 
 /**
+ * Coerce a legacy non-expression string already stored on an op record (in internal mm)
+ * into a validated number without rescaling by display units.
+ */
+function coerceNonExprNumericField(rawVal, fieldSpec = { type: 'float', units: false }) {
+    const trimmed = rawVal.trim();
+    let parsed;
+    if (trimmed === '') {
+        parsed = 0;
+    } else if (PLAIN_NUMBER_REGEX.test(trimmed)) {
+        parsed = Number(trimmed);
+    } else {
+        return {
+            isExpr: false,
+            valid: false,
+            displayValue: null,
+            internalValue: null,
+            warning: null,
+            error: 'Enter a number or an expression starting with "="',
+            usedVars: new Set(),
+        };
+    }
+
+    if (!Number.isFinite(parsed)) {
+        return {
+            isExpr: false,
+            valid: false,
+            displayValue: null,
+            internalValue: null,
+            warning: null,
+            error: 'Enter a number or an expression starting with "="',
+            usedVars: new Set(),
+        };
+    }
+
+    let effective = fieldSpec.type === 'int' ? Math.round(parsed) : parsed;
+    const hasMin = typeof fieldSpec.min === 'number';
+    const hasMax = typeof fieldSpec.max === 'number';
+    if (hasMin || hasMax) {
+        const lo = hasMin ? fieldSpec.min : -Infinity;
+        const hi = hasMax ? fieldSpec.max : Infinity;
+        effective = Math.min(hi, Math.max(lo, effective));
+    }
+    if (fieldSpec.type === 'degs') {
+        effective = ((effective % 360) + 360) % 360;
+    }
+    if (Object.is(effective, -0)) {
+        effective = 0;
+    }
+
+    return {
+        isExpr: false,
+        valid: true,
+        displayValue: effective,
+        internalValue: effective,
+        warning: null,
+        error: null,
+        usedVars: new Set(),
+    };
+}
+
+/**
+ * Parse a live plain-numeric UI input string (in workspace display units) into an
+ * internal-mm number for an op field. Returns `undefined` when empty or incomplete/invalid.
+ */
+export function parsePlainOpInput(opType, fieldName, rawText, settings, boundFn) {
+    if (typeof rawText !== 'string') {
+        return undefined;
+    }
+    const trimmed = rawText.trim();
+    if (!trimmed || !PLAIN_NUMBER_REGEX.test(trimmed)) {
+        return undefined;
+    }
+    const fieldSpec = OP_FIELD_META[opType]?.[fieldName] || { type: 'float', units: false };
+    let effective = fieldSpec.type === 'int' ? parseInt(trimmed, 10) : Number(trimmed);
+    if (!Number.isFinite(effective)) {
+        return undefined;
+    }
+    if (typeof boundFn === 'function') {
+        effective = boundFn(effective);
+    } else {
+        const hasMin = typeof fieldSpec.min === 'number';
+        const hasMax = typeof fieldSpec.max === 'number';
+        if (hasMin || hasMax) {
+            const lo = hasMin ? fieldSpec.min : -Infinity;
+            const hi = hasMax ? fieldSpec.max : Infinity;
+            effective = Math.min(hi, Math.max(lo, effective));
+        }
+    }
+    if (fieldSpec.type === 'degs') {
+        effective = ((effective % 360) + 360) % 360;
+    }
+    const unitScale = getUnitScale(settings);
+    const internalValue = fieldSpec.units
+        ? (fieldSpec.type === 'int' ? Math.round(effective * unitScale) : effective * unitScale)
+        : effective;
+    if (!Number.isFinite(internalValue)) {
+        return undefined;
+    }
+    return Object.is(internalValue, -0) ? 0 : internalValue;
+}
+
+/**
  * Resolve an operation field to a plain number for UI helpers (`updateIndex`, loop labels,
  * z-plane overlays, etc.). Returns `fallback` if the field is missing or invalid.
  */
@@ -1702,16 +1804,23 @@ export function validateOp(op, settings, prevToolId = null) {
     const fieldMeta = OP_FIELD_META[op.type] || {};
     for (const fieldName of Object.keys(fieldMeta)) {
         const rawVal = op[fieldName];
-        if (!isExpression(rawVal)) {
-            continue;
-        }
-        const result = evaluateOpField(op, fieldName, rawVal, settings, fieldMeta[fieldName]);
-        fieldResults[fieldName] = result;
-        for (const dep of result.usedVars) usedVars.add(dep);
-        if (!result.valid) {
-            errors.push({ opType: op.type, field: fieldName, message: result.error });
-        } else if (result.warning) {
-            warnings.push({ opType: op.type, field: fieldName, message: result.warning });
+        if (isExpression(rawVal)) {
+            const result = evaluateOpField(op, fieldName, rawVal, settings, fieldMeta[fieldName]);
+            fieldResults[fieldName] = result;
+            for (const dep of result.usedVars) usedVars.add(dep);
+            if (!result.valid) {
+                errors.push({ opType: op.type, field: fieldName, message: result.error });
+            } else if (result.warning) {
+                warnings.push({ opType: op.type, field: fieldName, message: result.warning });
+            }
+        } else if (typeof rawVal === 'string') {
+            // Coerce legacy numeric strings (e.g. "0") to numbers and reject non-'=' text strings
+            // so string values never leak into slice math (where "0" is truthy).
+            const result = coerceNonExprNumericField(rawVal, fieldMeta[fieldName]);
+            fieldResults[fieldName] = result;
+            if (!result.valid) {
+                errors.push({ opType: op.type, field: fieldName, message: result.error });
+            }
         }
     }
 

@@ -23,6 +23,7 @@ import {
     getUnitScale,
     getUsedVariableNames,
     mergeVars,
+    parsePlainOpInput,
     parseVarsFromJSON,
     resolveOpsForRun,
     validateOp,
@@ -830,6 +831,71 @@ const cam_export = await loadExportModule();
         }
     }
     assert.deepEqual(SCRIPT_OP_FIELDS, expectedScriptOps, 'SCRIPT_OP_FIELDS must match cl-ops.js');
+}
+
+// 12. Strict numeric vs '=' expression discipline (prevents stale string leakage like down: "0")
+{
+    const settingsMm = makeSettings({
+        units: 'mm',
+        ops: [
+            {
+                type: 'pocket',
+                tool: 1000,
+                down: '0',
+                step: '0.35',
+                spindle: '11000',
+                expand: '',
+            },
+        ],
+    });
+    const opVal = validateOp(settingsMm.process.ops[0], settingsMm);
+    assert.equal(opVal.valid, true, 'legacy numeric strings on pocket op should coerce cleanly');
+    assert.deepEqual(opVal.errors, []);
+
+    const runRes = resolveOpsForRun(settingsMm);
+    assert.equal(runRes.ok, true);
+    assert.equal(runRes.errors.length, 0);
+    const resolvedPocket = runRes.resolvedOps[0];
+    assert.strictEqual(resolvedPocket.down, 0);
+    assert.strictEqual(resolvedPocket.step, 0.35);
+    assert.strictEqual(resolvedPocket.spindle, 11000);
+    assert.strictEqual(resolvedPocket.expand, 0);
+
+    // Invalid non-'=' strings must be rejected rather than silently passed into slicers.
+    for (const badVal of ['abc', 'tool.diam']) {
+        const badSettings = makeSettings({
+            units: 'mm',
+            ops: [{ type: 'pocket', tool: 1000, down: badVal }],
+        });
+        const badValidation = validateOp(badSettings.process.ops[0], badSettings);
+        assert.equal(badValidation.valid, false, `non-expression "${badVal}" must fail validation`);
+        assert.match(badValidation.errors[0].message, /=/);
+        const badRun = resolveOpsForRun(badSettings);
+        assert.equal(badRun.ok, false);
+    }
+
+    // parsePlainOpInput scales unit-bearing display values to mm and ignores incomplete/invalid input.
+    const settingsIn = makeSettings({ units: 'in' });
+    assert.strictEqual(parsePlainOpInput('pocket', 'down', '0', settingsMm), 0);
+    assert.strictEqual(parsePlainOpInput('pocket', 'down', '-0', settingsMm), 0);
+    approx(parsePlainOpInput('pocket', 'down', '0.1', settingsIn), 2.54, 1e-9, 'imperial unit scaling');
+    assert.strictEqual(parsePlainOpInput('pocket', 'spindle', '11000.9', settingsMm), 11000);
+    assert.strictEqual(parsePlainOpInput('pocket', 'step', '5', settingsMm), 1.0);
+    assert.strictEqual(parsePlainOpInput('pocket', 'step', '0', settingsMm), 0.01);
+    assert.strictEqual(parsePlainOpInput('helical', 'startAng', '-90', settingsMm), 270);
+    for (const partial of ['', '-', '.', '-.', 'abc', '=1+1']) {
+        assert.strictEqual(parsePlainOpInput('pocket', 'down', partial, settingsMm), undefined, `expected undefined for "${partial}"`);
+    }
+
+    // Verify conf/manager.js checks strict typeof before skipping via loose areEqual("0", 0).
+    const managerSrc = await readFile(new URL('../src/kiri/app/conf/manager.js', import.meta.url), 'utf8');
+    assert.match(managerSrc, /typeof\s+setrec\[key\]\s*!==\s*typeof\s+nval\s*\|\|\s*!areEqual\(setrec\[key\],\s*nval\)/);
+
+    // Verify inputs.js guards NaN in toFloat/toDegsFloat and restricts non-'=' keystrokes in allowExpr mode.
+    const inputsSrc = await readFile(new URL('../src/kiri/app/inputs.js', import.meta.url), 'utf8');
+    assert.match(inputsSrc, /if\s*\(nv !== null && isNaN\(nv\)\)\s*nv = 0;/);
+    assert.match(inputsSrc, /if\s*\(nv === null \|\| isNaN\(nv\)\)\s*nv = 0;/);
+    assert.match(inputsSrc, /ip\.value\.trimStart\(\)\.startsWith\('='\)/);
 }
 
 console.log('cam-variables: PASS');
