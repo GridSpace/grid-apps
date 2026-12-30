@@ -44,7 +44,7 @@ class OpArea extends CamOp {
 
         let areaTool = new Tool(settings, tool);
         let smoothVal = (smooth ?? 0) / 10;
-        let toolDiam = areaTool.fluteDiameter();
+        let toolDiam = this.toolDiam = areaTool.fluteDiameter();
         let toolOver = this.toolOver = areaTool.getStepSize(over);
         let zTop = workarea.top_z;
         let zBottom = workarea.bottom_z;
@@ -281,6 +281,23 @@ class OpArea extends CamOp {
                                 stepOver: toolOver,
                                 boundary: clip
                             }));
+                        }
+                        const hasActiveTabs = Boolean(tabs?.some(tab => tab.top >= z - 1e-4));
+                        const fullSpiralCleared = !op.walls &&
+                            !op.flats &&
+                            !(op.steps > 0) &&
+                            !op.omitouter &&
+                            !op.omitinner &&
+                            !hasActiveTabs &&
+                            toolOver <= toolDiam + 1e-6 &&
+                            Math.abs(op.finish_cut ?? 0) <= toolDiam + 1e-6;
+                        slice.spiralFloorZ = (z - zMov) + (op.leave_z ?? 0);
+                        if (fullSpiralCleared) {
+                            // Compute nested outer tool-center boundary (preserving .inner island holes)
+                            // representing the exact XY region cleared on this Z slice.
+                            slice.spiralClearedBounds = POLY.offset(clip, [ firstOff ], {
+                                count: 1, z: z - zMov, ...offopt
+                            });
                         }
                     } else {
                         //generate offsets to use
@@ -663,23 +680,51 @@ class OpArea extends CamOp {
                 // Only use spiral clearing emission in clear mode; trace/area ops in trace mode
                 // can inherit a hidden clearing='spiral' process default.
                 if (op.mode === 'clear' && op.clearing === 'spiral') {
-                    // Emit spiral clearing slices directly with explicit widget-space safe retracts
-                    // between Z passes and disconnected spirals without modifying prepare.js.
-                    let safeZWidget = Math.max(state.workarea.top_stock, state.workarea.top_z) + process.camZClearance;
+                    // Keep spiral clearing transitions low (0.1 mm above prior cleared floor) when
+                    // the 2D chord stays strictly inside the prior slice's cleared tool-center region;
+                    // otherwise delegate to prepare.js upAndOver so retracts also rapid back to stock top.
+                    const spiralHopZ = 0.1;
+                    const endpointEps = Math.max(0.02, (this.toolDiam || ops.getTool?.()?.fluteDiameter?.() || 0) * 0.01);
                     for (let sliceIdx = 0; sliceIdx < areaSlices.length; sliceIdx++) {
                         let slice = areaSlices[sliceIdx];
-                        if (sliceIdx > 0) {
-                            camOut(getLastPoint().setZ(safeZWidget), 0);
-                            newLayer();
-                        }
+                        let prevSlice = sliceIdx > 0 ? areaSlices[sliceIdx - 1] : undefined;
                         if (slice.tool_shadow) {
                             setTravelBoundary(slice.tool_shadow.clone(true));
                         }
                         let curPt = sliceIdx === 0 ? printPoint : getLastPoint();
                         poly2polyEmit(slice.camLines, curPt, (poly, index, count) => {
-                            if (count > 1) {
-                                camOut(getLastPoint().setZ(safeZWidget), 0);
-                                newLayer();
+                            if (sliceIdx > 0 || count > 1) {
+                                let fromPt = getLastPoint();
+                                let targetPt = poly.points[index || 0];
+                                let prevFloorZ = prevSlice?.spiralFloorZ;
+                                let hopZ = Number.isFinite(prevFloorZ) ? prevFloorZ + spiralHopZ : undefined;
+                                let easeDownClosed = Boolean(process.camEaseDown && poly.isClosed());
+                                let hopBelowStock = !easeDownClosed || (hopZ < state.workarea.top_stock - 1e-3);
+                                let canLowHop = Boolean(
+                                    !process.camForceZMax &&
+                                    prevSlice?.spiralClearedBounds?.length &&
+                                    targetPt &&
+                                    Number.isFinite(hopZ) &&
+                                    targetPt.z < prevFloorZ - 1e-4 &&
+                                    hopBelowStock &&
+                                    isSegmentInsideClearedArea(fromPt, targetPt, prevSlice.spiralClearedBounds, endpointEps)
+                                );
+                                if (canLowHop) {
+                                    // Stay inside the already-cleared pocket cavity: lift 0.1 mm above
+                                    // the prior Z floor, rapid horizontally to the next entry point,
+                                    // then plunge straight down (or let ease-down ramp closed loops).
+                                    camOut(fromPt.clone().setZ(hopZ), 0, { direct: true });
+                                    camOut(targetPt.clone().setZ(hopZ), 0, { direct: true });
+                                    newLayer();
+                                    if (!easeDownClosed) {
+                                        camOut(targetPt.clone(), 1);
+                                    }
+                                } else {
+                                    // Route via prepare.js safe up-and-over so the tool retracts to zSafe,
+                                    // rapids across, and rapids back down to stock top before plunging.
+                                    setNextIsMove(true);
+                                    newLayer();
+                                }
                             }
                             return polyEmit(poly, index, true);
                         }, { swapdir: false });
@@ -1044,6 +1089,77 @@ function scanBoxAtAngle(box2, angle, step) {
     }
 
     return rays;
+}
+
+/**
+ * Check whether a 2D point lies inside a cleared tool-center polygon (respecting
+ * nested `.inner` island holes) or within `tolerance` of its outer or hole edges.
+ *
+ * @param {Point} point - Point to test in widget coordinates
+ * @param {Polygon} clearedPoly - Cleared tool-center boundary polygon
+ * @param {number} tolerance - Edge proximity tolerance in mm
+ * @returns {boolean} True if point is safely inside or on the cleared boundary
+ */
+function isPointInClearedPoly(point, clearedPoly, tolerance) {
+    if (point.isInPolygon(clearedPoly)) {
+        return true;
+    }
+    const tolSq = tolerance * tolerance;
+    if (point.nearPolygon?.(clearedPoly, tolSq)) {
+        return true;
+    }
+    if (clearedPoly.inner) {
+        for (const hole of clearedPoly.inner) {
+            if (point.nearPolygon?.(hole, tolSq)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * Verify that the straight 2D rapid segment from `fromPt` to `toPt` remains
+ * completely inside a single already-cleared tool-center polygon from the prior
+ * slice (checking both endpoints, strict midpoint containment, and deep edge/hole
+ * intersections so islands and concave peninsulas trigger a safe retract).
+ *
+ * @param {Point} fromPt - Segment start point in widget coordinates
+ * @param {Point} toPt - Segment end point in widget coordinates
+ * @param {Polygon[]} clearedPolys - Nested cleared tool-center polygons from prior slice
+ * @param {number} [endpointEps=0.02] - Tolerance for endpoint placement near edges
+ * @returns {boolean} True when a low in-cavity rapid across the chord is unobstructed
+ */
+function isSegmentInsideClearedArea(fromPt, toPt, clearedPolys, endpointEps = 0.02) {
+    if (!fromPt || !toPt || !clearedPolys?.length) {
+        return false;
+    }
+    if (fromPt.distTo2D(toPt) <= endpointEps) {
+        return true;
+    }
+    const midPt = newPoint(
+        (fromPt.x + toPt.x) * 0.5,
+        (fromPt.y + toPt.y) * 0.5,
+        fromPt.z
+    );
+    for (const clearedPoly of clearedPolys) {
+        if (!isPointInClearedPoly(fromPt, clearedPoly, endpointEps) ||
+            !isPointInClearedPoly(toPt, clearedPoly, endpointEps)) {
+            continue;
+        }
+        // Require strict midpoint containment so concave chords cannot bridge open walls.
+        if (!midPt.isInPolygon(clearedPoly)) {
+            continue;
+        }
+        const intersections = clearedPoly.intersections?.(fromPt, toPt, true) ?? [];
+        const blocksSegment = intersections.some(
+            hit => hit.distTo2D(fromPt) > endpointEps && hit.distTo2D(toPt) > endpointEps
+        );
+        if (!blocksSegment) {
+            return true;
+        }
+    }
+    return false;
 }
 
 export { OpArea };
