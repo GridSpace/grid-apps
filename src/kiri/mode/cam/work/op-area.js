@@ -115,24 +115,84 @@ class OpArea extends CamOp {
         polys = POLY.reconnect(polys, false);
         polys = [ ...polys.filter(p => p.isOpen()), ...POLY.nest(polys.filter(p => p.isClosed())) ];
 
-        // gather surface selections
+        // gather surface selections per connected seed so pockets at different Z heights stay separate
         if (!op.shadow) {
-            let vert = widget.getGeoVertices({ unroll: true, translate: true }).map(v => v.round(4));
-            let faces = CAM.surface_find(widget, (op.surfaces[widget.id] ?? []), (follow ?? edgeangle ?? 5) * DEG2RAD);
-            let fpoly = [];
-            for (let face of faces) {
-                let i = face * 9;
-                fpoly.push(newPolygon()
-                    .add(vert[i++], vert[i++], aminz = Math.min(aminz, vert[i++]))
-                    .add(vert[i++], vert[i++], aminz = Math.min(aminz, vert[i++]))
-                    .add(vert[i++], vert[i++], aminz = Math.min(aminz, vert[i++]))
-                );
+            let seedFaces = op.surfaces?.[widget.id] ?? [];
+            if (seedFaces.length) {
+                let vert = widget.getGeoVertices({ unroll: true, translate: true }).map(v => v.round(4));
+                let followRadians = (follow ?? edgeangle ?? 5) * DEG2RAD;
+                let visitedFaces = new Set();
+                let surfacePolys = [];
+                for (let seedFace of seedFaces) {
+                    // Skip seeds already absorbed by an earlier connected surface flood-fill
+                    if (visitedFaces.has(seedFace)) {
+                        continue;
+                    }
+                    let groupFaces = CAM.surface_find(widget, [ seedFace ], followRadians);
+                    let uniqueFaces = [];
+                    for (let face of groupFaces) {
+                        if (!visitedFaces.has(face)) {
+                            visitedFaces.add(face);
+                            uniqueFaces.push(face);
+                        }
+                    }
+                    let facePolys = [];
+                    for (let face of uniqueFaces) {
+                        let i = face * 9;
+                        facePolys.push(newPolygon()
+                            .add(vert[i++], vert[i++], vert[i++])
+                            .add(vert[i++], vert[i++], vert[i++])
+                            .add(vert[i++], vert[i++], vert[i++])
+                        );
+                    }
+                    // Reject only degenerate zero-area triangles (e.g. vertical wall slivers) before unioning
+                    // and before computing group Z bounds so tiny valid corner facets stay intact to bridge
+                    // adjacent faces without vertical slivers pulling the pocket floor Z downward.
+                    facePolys = facePolys.filter(facePoly => facePoly.area() > 1e-6);
+                    if (!facePolys.length) {
+                        continue;
+                    }
+                    let groupMinZ = Infinity;
+                    let groupMaxZ = -Infinity;
+                    for (let facePoly of facePolys) {
+                        for (let pt of facePoly.points) {
+                            if (pt.z < groupMinZ) groupMinZ = pt.z;
+                            if (pt.z > groupMaxZ) groupMaxZ = pt.z;
+                        }
+                    }
+                    if (Number.isFinite(groupMinZ)) {
+                        aminz = Math.min(aminz, groupMinZ);
+                    }
+                    // Union triangles belonging to this connected surface and stamp its own floor/ceiling Z bounds
+                    let groupPolys = POLY.union(facePolys, 0.001, true);
+                    if (Number.isFinite(groupMinZ)) {
+                        POLY.setZ(groupPolys, groupMinZ);
+                    }
+                    for (let groupPoly of groupPolys) {
+                        groupPoly._fromSurface = true;
+                        if (Number.isFinite(groupMaxZ)) {
+                            groupPoly._surfaceMaxZ = groupMaxZ;
+                        }
+                    }
+                    surfacePolys.push(...groupPolys);
+                }
+                if (surfacePolys.length) {
+                    if (mode === 'surface') {
+                        // Keep 3D contour mode unioned in XY so drop-cutting spans seamlessly across adjacent patches
+                        let mergedSurfaces = POLY.union(surfacePolys, 0.001, true);
+                        if (Number.isFinite(aminz)) {
+                            POLY.setZ(mergedSurfaces, aminz);
+                        }
+                        for (let surfacePoly of mergedSurfaces) {
+                            surfacePoly._fromSurface = true;
+                        }
+                        polys.push(...mergedSurfaces);
+                    } else {
+                        // Merge only coplanar/matching-Z surface regions so pockets at different heights remain separate
+                        polys.push(...unionPolysByZ(surfacePolys, 0.001));
+                    }
+                }
             }
-            // remove invalid edges (eg. when vertical walls are the only selection)
-            fpoly = fpoly.filter(p => p.area() > 0.001);
-
-            // add in unioned surface areas
-            polys.push(...POLY.setZ(POLY.union(fpoly, 0.00001, true), aminz));
         }
 
         // use part shadow instead of areas or surfaces
@@ -144,25 +204,50 @@ class OpArea extends CamOp {
         if (smoothVal) {
             let open = polys.filter(p => p.isOpen());
             let closed = polys.filter(p => p.isClosed())
-                .map(poly => POLY.offset(POLY.offset([ poly ], smoothVal), -smoothVal)).flat();
-            POLY.setZ(closed, aminz);
+                .map(poly => {
+                    let polyMinZ = poly.minZ();
+                    let smoothed = POLY.offset(POLY.offset([ poly ], smoothVal), -smoothVal);
+                    // Preserve each polygon's own finite Z (avoiding Infinity on empty/invalid polys).
+                    if (Number.isFinite(polyMinZ)) {
+                        POLY.setZ(smoothed, polyMinZ);
+                    }
+                    if (poly._fromSurface) {
+                        for (let smoothedPoly of smoothed) {
+                            smoothedPoly._fromSurface = true;
+                            smoothedPoly._surfaceMaxZ = poly._surfaceMaxZ;
+                        }
+                    }
+                    return smoothed;
+                }).flat();
             polys = [ ...open, ...closed ];
         }
 
         // expand selections (flattens z variable polys)
         if (Math.abs(expand) > 0) {
             let open = polys.filter(p => p.isOpen());
-            let nupolys = [];
-            for (let p of polys.filter(p => !p.open)) {
-                let expanded = POLY.expand([ p ], expand);
+            let expandedPolys = [];
+            for (let poly of polys.filter(p => !p.open)) {
+                let polyMinZ = poly.minZ();
+                let expanded = POLY.expand([ poly ], expand);
                 if (expanded) {
-                    POLY.setZ(expanded, p.minZ());
-                    nupolys.push(...expanded.flat());
+                    let flatExpanded = expanded.flat().filter(Boolean);
+                    if (Number.isFinite(polyMinZ)) {
+                        POLY.setZ(flatExpanded, polyMinZ);
+                    }
+                    if (poly._fromSurface) {
+                        for (let expandedPoly of flatExpanded) {
+                            expandedPoly._fromSurface = true;
+                            expandedPoly._surfaceMaxZ = poly._surfaceMaxZ;
+                        }
+                    }
+                    expandedPolys.push(...flatExpanded);
                 }
             }
-            // polys = nupolys;
-            // re-merge after expansion in case it produces overlap
-            polys = [ ...open, ...POLY.union(nupolys, 0.00001, true) ];
+            // re-merge after expansion in case it produces overlap, keeping distinct surface Z heights separate outside contour mode
+            let mergedExpanded = mode === 'surface'
+                ? POLY.union(expandedPolys, 0.00001, true)
+                : unionPolysByZ(expandedPolys, 0.00001);
+            polys = [ ...open, ...mergedExpanded ];
         }
 
         // filter out invalid polys
@@ -196,14 +281,45 @@ class OpArea extends CamOp {
 
             if (mode === 'clear') {
                 let zMov = flatOff ?? 0;
-                let zs = flats ?
-                    flats.filter(z => z <= zTop && z >= zBottom).map(v => v + zMov) :
-                    down ? base_util.lerp(zTop, zBottom, down) : [ bounds.min.z ];
+                const fromSurface = Boolean(area._fromSurface);
+                const areaMinZ = bounds.min.z;
+                let zs;
+                if (flats) {
+                    zs = flats.filter(z => z <= zTop && z >= zBottom).map(v => v + zMov);
+                } else if (fromSurface) {
+                    // For surface-selected pockets, stop at this pocket's own floor Z clamped to [zBottom, zTop]
+                    // and skip pockets sitting strictly above zTop (e.g. excluded by ov_topz).
+                    if (!Number.isFinite(areaMinZ) || areaMinZ > zTop + 1e-5) {
+                        zs = [];
+                    } else {
+                        let zTarget = Math.max(zBottom, Math.min(zTop, areaMinZ));
+                        if (down) {
+                            if (zTop - zTarget > 1e-5) {
+                                zs = base_util.lerp(zTop, zTarget, down);
+                                // Snap final pass to exact zTarget to eliminate floating-point drift from lerp
+                                if (zs.length) {
+                                    zs[zs.length - 1] = zTarget;
+                                }
+                            } else {
+                                // Emit a single facing pass when the pocket floor coincides with zTop
+                                zs = [ zTarget ];
+                            }
+                        } else {
+                            zs = [ zTarget ];
+                        }
+                    }
+                } else {
+                    zs = down ? base_util.lerp(zTop, zBottom, down) : [ bounds.min.z ];
+                }
                 let zroc = 0;
                 let zinc = 1 / zs.length;
                 let lzo;
 
-                if (!zs.length) break;
+                if (!zs.length) {
+                    proc += pinc;
+                    progress(proc, 'clear');
+                    continue;
+                }
 
                 outer: for (;;)
                 for (let z of zs) {
@@ -266,7 +382,7 @@ class OpArea extends CamOp {
                     }
                     // if we see no offsets, re-check the mesh bottom Z then exit
                     if (outs.length === 0) {
-                        if (bounds && lzo > bounds.min.z) {
+                        if (!fromSurface && bounds && lzo > bounds.min.z && Math.abs(z - bounds.min.z) > 1e-6) {
                             // try a bottom layer matching bottom of selection
                             zs = [ bounds.min.z ];
                             bounds = undefined;
@@ -547,10 +663,13 @@ class OpArea extends CamOp {
 
         // process surface paths
         if (surfaces.length) {
-            for (let surface of surfaces) {
+            for (let surfaceIdx = 0; surfaceIdx < surfaces.length; surfaceIdx++) {
+                let surface = surfaces[surfaceIdx];
                 setContouring(true, toolOver * 2, surface.coastline);
-                for (let poly of surface) {
-                    setNextIsMove();
+                for (let polyIdx = 0; polyIdx < surface.length; polyIdx++) {
+                    let poly = surface[polyIdx];
+                    // Force a clearance retract when transitioning between separate selected 3D surfaces.
+                    setNextIsMove(surfaceIdx > 0 && polyIdx === 0);
                     printPoint = polyEmit(poly);
                     newLayer();
                 }
@@ -561,6 +680,7 @@ class OpArea extends CamOp {
         }
 
         // process areas as pockets
+        let areaIndex = 0;
         while (areas?.length) {
             let min = {
                 dist: Infinity,
@@ -568,6 +688,7 @@ class OpArea extends CamOp {
                 point: undefined
             };
 
+            let candidates = [];
             for (let area of areas.filter(p => !p.used)) {
                 // skip devel / debug only areas
                 let topPolys = area[0].camLines;
@@ -575,12 +696,36 @@ class OpArea extends CamOp {
                 // select poly with largest area
                 let poly = topPolys.slice().sort((a,b) => b.area() - a.area())[0];
                 if (!poly) continue;
+                candidates.push({
+                    area,
+                    poly,
+                    floorZ: getAreaFloorZ(area),
+                });
+            }
+
+            if (!candidates.length) {
+                break;
+            }
+
+            // Machine higher-floor pockets before deeper ones so upper shelves/counterbores
+            // clear before lower cavities; tie-break by 2D distance within the same elevation tier.
+            let maxFloorZ = -Infinity;
+            for (let candidate of candidates) {
+                if (candidate.floorZ !== undefined && candidate.floorZ > maxFloorZ) {
+                    maxFloorZ = candidate.floorZ;
+                }
+            }
+            let eligible = Number.isFinite(maxFloorZ)
+                ? candidates.filter(candidate => candidate.floorZ !== undefined && candidate.floorZ >= maxFloorZ - 1e-3)
+                : candidates;
+
+            for (let candidate of eligible) {
                 // compute move distance to top poly for efficient routing
-                let find = poly.findClosestPointTo(printPoint);
+                let find = candidate.poly.findClosestPointTo(printPoint);
                 if (find.distance < min.dist) {
-                    min.area = area;
+                    min.area = candidate.area;
                     min.dist = find.distance;
-                    min.point = find.point
+                    min.point = find.point;
                 }
             }
 
@@ -588,6 +733,10 @@ class OpArea extends CamOp {
             if (min.area) {
                 min.area.used = true;
                 printPoint = min.point;
+                // Force a clearance retract whenever transitioning between separate selected areas/pockets.
+                if (areaIndex++ > 0) {
+                    setNextIsMove?.(true);
+                }
                 pocket({
                     cutdir: op.ov_conv,
                     depthFirst: process.camDepthFirst,
@@ -881,6 +1030,99 @@ function omitMatching(target, matches) {
         });
     }
     return target;
+}
+
+/**
+ * Group closed polygons by matching Z elevation (and surface min/max bounds for
+ * surface-selected polygons) and union each bucket independently so pockets at
+ * different heights never merge in XY.
+ *
+ * @param {Polygon[]} inputPolys - Closed polygons to merge per elevation bucket
+ * @param {number} minArea - Minimum polygon area passed to POLY.union
+ * @param {number} [zEps=0.001] - Tolerance for grouping matching Z heights
+ * @returns {Polygon[]} Merged polygons with preserved Z and surface metadata
+ */
+function unionPolysByZ(inputPolys, minArea, zEps = 0.001) {
+    let buckets = [];
+    for (let poly of inputPolys) {
+        if (!poly) {
+            continue;
+        }
+        let fromSurface = Boolean(poly._fromSurface);
+        let polyMinZ = poly.minZ();
+        let hasFiniteZ = Number.isFinite(polyMinZ);
+        let polyMaxZ = poly._surfaceMaxZ ?? (hasFiniteZ ? poly.maxZ() : polyMinZ);
+
+        // Match both minZ and maxZ for surface polygons so a sloped patch cannot
+        // merge with a disjoint flat surface that happens to share the same minZ.
+        let bucket = buckets.find(existing => {
+            if (existing.fromSurface !== fromSurface || existing.hasFiniteZ !== hasFiniteZ) {
+                return false;
+            }
+            if (!hasFiniteZ) {
+                return true;
+            }
+            if (Math.abs(existing.refMinZ - polyMinZ) > zEps) {
+                return false;
+            }
+            if (fromSurface && Math.abs(existing.refMaxZ - polyMaxZ) > zEps) {
+                return false;
+            }
+            return true;
+        });
+
+        if (!bucket) {
+            bucket = {
+                fromSurface,
+                hasFiniteZ,
+                refMinZ: polyMinZ,
+                refMaxZ: polyMaxZ,
+                minZ: polyMinZ,
+                maxZ: polyMaxZ,
+                polys: [],
+            };
+            buckets.push(bucket);
+        } else if (hasFiniteZ) {
+            bucket.minZ = Math.min(bucket.minZ, polyMinZ);
+            bucket.maxZ = Math.max(bucket.maxZ, polyMaxZ);
+        }
+        bucket.polys.push(poly);
+    }
+
+    let mergedResult = [];
+    for (let bucket of buckets) {
+        let merged = POLY.union(bucket.polys, minArea, true);
+        // Re-stamp bucket Z and surface metadata after Clipper unioning (poly.union stamps only one source Z).
+        if (bucket.hasFiniteZ) {
+            POLY.setZ(merged, bucket.minZ);
+        }
+        if (bucket.fromSurface) {
+            for (let mergedPoly of merged) {
+                mergedPoly._fromSurface = true;
+                if (Number.isFinite(bucket.maxZ)) {
+                    mergedPoly._surfaceMaxZ = bucket.maxZ;
+                }
+            }
+        }
+        mergedResult.push(...merged);
+    }
+    return mergedResult;
+}
+
+/**
+ * Find the lowest finite slice Z height within a prepared area slice stack.
+ *
+ * @param {Slice[]} areaSlices - Slices belonging to a single area/pocket stack
+ * @returns {number|undefined} Minimum finite slice Z, or undefined if none present
+ */
+function getAreaFloorZ(areaSlices) {
+    let minFloorZ = Infinity;
+    for (let slice of areaSlices) {
+        if (Number.isFinite(slice?.z) && slice.z < minFloorZ) {
+            minFloorZ = slice.z;
+        }
+    }
+    return Number.isFinite(minFloorZ) ? minFloorZ : undefined;
 }
 
 function clampZ(poly, max, min) {
