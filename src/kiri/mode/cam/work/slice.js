@@ -710,9 +710,22 @@ export async function holes(settings, widget, individual, rec, onProgress) {
         // keeps the z bottom relative to the part when z align changes
         zBottom = isIndexed ? camZBottom : camZBottom - zbOff;
 
+    // Widget.shadowAt(z) probes downward by 0.005 mm (z - 0.005) to capture flats with FP noise.
+    // Offset by +0.0055 mm so the effective probe sits at slice.z + 0.0005 mm:
+    //   - strictly above a blind-hole floor at slice.z - 0.001 (prevents self-shadowing),
+    //   - strictly below an overhanging roof at slice.z + 0.001 (preserves overhang detection).
+    const shadowProbeOffset = 0.0055;
+
     let slicerOpts = { flatoff: 0.001 };
     let slicer = new cam_slicer(widget, slicerOpts);
-    let zFlats = Object.keys(slicer.zFlat).map(Number).map(z => [z, z - 0.002]).flat();
+    // Bracket each detected zFlat both tightly (z -> z+0.001 via flatoff, z-0.002 -> z-0.001)
+    // for 0.001 mm accuracy on aligned flats and at +/-0.006 mm to clear the +/-0.005 mm
+    // quantization window from slicer-cam's zDecimal = 2 (important when precision == 0
+    // or flats sit on fractional/imperial heights like 4.7625 mm).
+    let zFlats = Object.keys(slicer.zFlat)
+        .map(Number)
+        .map(z => [z + 0.006, z, z - 0.002, z - 0.006])
+        .flat();
 
     precision = Math.max(0, precision)
     let intervals = (precision == 0) ? [] : slicer.interval(
@@ -742,7 +755,7 @@ export async function holes(settings, widget, individual, rec, onProgress) {
     for (let [i, slice] of slices.entries()) {
         for (let top of slice.tops) {
             // console.log("slicing",slice.z,top)
-            slice.shadow = await widget.shadowAt(slice.z);
+            slice.shadow = await widget.shadowAt(slice.z + shadowProbeOffset);
             let inner = top.inner;
             if (!inner) { //no holes
                 continue;

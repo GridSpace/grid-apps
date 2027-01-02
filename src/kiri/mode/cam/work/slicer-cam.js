@@ -377,20 +377,23 @@ export class Slicer {
             count++;
             step = (zmax - zmin) / count;
         }
+        // Keep zmin/zmax immutable as the interval bounds and advance a separate cursor
+        // so the opt.flats check below compares flats against the original zmin.
+        let zCursor = opt.down ? zmax : zmin;
         if (opt.down) {
             for (let i = 0; i < count; i++) {
-                array.push(zmax);
-                zmax -= step;
+                array.push(zCursor);
+                zCursor -= step;
             }
         } else {
             for (let i = 0; i < count; i++) {
-                array.push(zmin);
-                zmin += step;
+                array.push(zCursor);
+                zCursor += step;
             }
         }
 
         if (opt.fit) {
-            array.push(opt.down ? zmax : zmin);
+            array.push(zCursor);
         }
 
         if (opt.flats && opt.off) {
