@@ -556,17 +556,21 @@ function input_binding(ui) {
     ]);
     // on enter and blur
     space.event.onEnterKey([
-        ui.toolName,       updateTool,
-        ui.toolNum,        updateTool,
-        ui.toolFluteDiam,  updateTool,
-        ui.toolFluteLen,   updateTool,
-        ui.toolShaftDiam,  updateTool,
-        ui.toolShaftLen,   updateTool,
-        ui.toolTaperTip,   updateTool,
-        ui.toolTaperAngle, updateTool,
-        $('rot_x'),        parse_as_float,
-        $('rot_y'),        parse_as_float,
-        $('rot_z'),        parse_as_float
+        ui.toolName,        updateTool,
+        ui.toolNum,         updateTool,
+        ui.toolFluteDiam,   updateTool,
+        ui.toolFluteLen,    updateTool,
+        ui.toolShaftDiam,   updateTool,
+        ui.toolShaftLen,    updateTool,
+        ui.toolTaperTip,    updateTool,
+        ui.toolTaperAngle,  updateTool,
+        ui.toolNeckDiam,    updateTool,
+        ui.toolThreadAngle, updateTool,
+        ui.toolThreadTeeth, updateTool,
+        ui.toolThreadPitch, updateTool,
+        $('rot_x'),         parse_as_float,
+        $('rot_y'),         parse_as_float,
+        $('rot_z'),         parse_as_float
     ], true);
 }
 

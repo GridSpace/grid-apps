@@ -51,7 +51,7 @@ class Print {
      * @return {Output}       - the new output object
      */
     addOutput(array, point, emit, speed, tool, opts) {
-        const { type, retract, center, arcPoints, clockwise, distance } = opts ?? {};
+        const { type, retract, center, arcPoints, clockwise, distance, helical, thread } = opts ?? {};
         let { lastPoint, lastEmit, lastOut } = this;
         let arc = emit == 2 || emit == 3;
         // drop duplicates (usually intruced by FDM bisections)
@@ -70,7 +70,9 @@ class Print {
             center,
             clockwise,
             arcPoints,
-            distance
+            distance,
+            helical,
+            thread
         });
         if (tool !== undefined) {
             this.tools[tool] = true;
@@ -782,7 +784,7 @@ class Output {
      */
     constructor(point, emit, speed, tool, options) {
 
-        const { type, center, arcPoints, clockwise, distance } = (options ?? {});
+        const { type, center, arcPoints, clockwise, distance, helical, thread } = (options ?? {});
 
         this.point = point; 
         this.emit = Number(emit); //convert bools into 0/1
@@ -790,8 +792,11 @@ class Output {
         this.tool = tool;
         this.type = type;
         this.center = center;
+        this.arcPoints = arcPoints;
         this.clockwise = clockwise;
         this.distance = distance;
+        this.helical = helical;
+        this.thread = thread;
         // this.where = new Error().stack.split("\n");
     }
 

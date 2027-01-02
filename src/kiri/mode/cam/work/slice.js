@@ -179,6 +179,7 @@ export async function cam_slice(settings, widget, onupdate, ondone) {
     let slicer;
     let state = {
         addSlices,
+        alert,
         axisIndex,
         axisRotation,
         bounds,
@@ -621,10 +622,10 @@ export function cylinder_find (widget, face){
     return widget.tool.findCylinderSurface(face);
 }
 
-export function cylinder_poly_find(widget, face) {
-    let faces = cylinder_find(widget, face);
-    let vert = widget.getGeoVertices({ unroll: true, translate: true }).map(v => v.round(4));
-    let slicer = new cam_slicer(widget, {});
+export function cylinder_poly_find(widget, face, cache = null) {
+    let faces = cache?.faces ?? cylinder_find(widget, face);
+    let vert = cache?.vert ?? widget.getGeoVertices({ unroll: true, translate: true }).map(v => v.round(4));
+    let slicer = cache?.slicer ?? new cam_slicer(widget, {});
     let firstOffset = faces[0] * 9;
     let [x1, y1, z1, x2, y2, z2, x3, y3, z3] = Array.from(vert.subarray(firstOffset, firstOffset + 9));
     let zs = [z1, z2, z3].map(z => z.round(5));
@@ -677,6 +678,55 @@ export function cylinder_poly_find(widget, face) {
         dotProd = normal.dot(delta),
         interior = dotProd < 0
     return { faces, zmin, zmax, poly, circular, area, diam, center, interior }
+}
+
+/**
+ * Scan a widget's mesh for all vertical cylindrical surfaces (internal holes
+ * or external bosses) matching any requested { diam, interior } target within
+ * the given diameter tolerance (in mm).
+ *
+ * @param {object} widget - CAM widget
+ * @param {Array<{ diam: number, interior: boolean|null }>} targets - Match templates
+ * @param {number} [tolerance=0.15] - Allowed absolute diameter difference in mm
+ * @returns {Array<{ face: number, faces: number[], diam: number, interior: boolean, center: object, zmin: number, zmax: number }>}
+ */
+/**
+ * Scan a widget's mesh using the horizontal Z-slice circular detector (modeled
+ * on the Drill op's holes() detector) to find all vertical cylindrical
+ * surfaces—both internal holes and external circular bosses—matching any
+ * requested { diam, interior } target within tolerance (in mm).
+ *
+ * @param {object} widget - CAM widget
+ * @param {Array<{ diam: number, interior: boolean|null }>} targets - Match templates
+ * @param {number} [tolerance=0.15] - Allowed absolute diameter difference in mm
+ * @param {object} [settings={}] - Active CAM settings
+ * @param {object} [rec={}] - Optional thread operation record (e.g. precision)
+ * @returns {Promise<Array<object>>} Matched cylinder descriptors marked selected
+ */
+export async function cylinder_find_matching(widget, targets, tolerance = 0.15, settings = {}, rec = {}) {
+    if (!Array.isArray(targets) || !targets.length) {
+        return [];
+    }
+    const detected = await thread_cylinders(settings, widget, rec);
+    const matched = [];
+
+    for (const cyl of detected) {
+        const matchesTarget = targets.some(target =>
+            Math.abs(cyl.diam - target.diam) <= tolerance &&
+            (target.interior === null || target.interior === undefined || target.interior === cyl.interior)
+        );
+        if (matchesTarget) {
+            matched.push({
+                ...cyl,
+                selected: true,
+                zmin: cyl.z - cyl.depth,
+                zmax: cyl.z,
+                center: { x: cyl.x, y: cyl.y, z: cyl.z - cyl.depth / 2 }
+            });
+        }
+    }
+
+    return matched;
 }
 
 /**
@@ -820,6 +870,251 @@ export async function holes(settings, widget, individual, rec, onProgress) {
     widget.shadowedDrills = shadowedDrills;
     widget.drills = drills;
     return drills;
+}
+
+/**
+ * Detect vertical threadable cylindrical features (both internal holes and
+ * external circular bosses) using the same horizontal Z-slice circularity
+ * strategy as the Drill op's holes() detector. Unlike face-normal BFS
+ * (findCylinderSurface), slicing tolerates real-world CAD mesh tessellation
+ * imperfections such as triangles spanning three distinct Z values or slightly
+ * tilted normals.
+ *
+ * Concentric internal holes and external bosses are clustered separately so a
+ * hollow boss/bushing never merges its bore with its outer wall. Area deltas
+ * >= 5% split stepped counterbores or chamfer transitions into distinct
+ * segments, and wafer-thin segments (< 0.1 mm) caused by flat/chamfer probe
+ * slices are filtered out. True modeled diameters are preserved verbatim
+ * (never overwritten with tool diameter).
+ *
+ * @param {object} settings - Active CAM settings
+ * @param {object} widget - CAM widget
+ * @param {object} [rec={}] - Thread op record (optional `precision` step in mm)
+ * @param {Function} [onProgress] - Optional callback (fraction, message)
+ * @returns {Promise<Array<{ x: number, y: number, z: number, depth: number, area: number, diam: number, interior: boolean, selected: boolean }>>}
+ */
+export async function thread_cylinders(settings, widget, rec = {}, onProgress) {
+    const MIN_DEPTH = 0.1;         // Filter wafer-thin flat/chamfer slice artifacts (mm)
+    const MIN_DIAM = 0.1;          // Ignore degenerate micro-loops (mm)
+    const AREA_TOLERANCE = 0.05;   // 5% area threshold splits stepped bores/bosses
+    // Widget.shadowAt(z) probes downward by 0.005 mm (z - 0.005) to capture flats with FP noise.
+    // Offset by +0.0055 mm so the effective probe sits at slice.z + 0.0005 mm:
+    //   - strictly above a blind-hole floor at slice.z - 0.001 (prevents self-shadowing),
+    //   - strictly below an overhanging roof at slice.z + 0.001 (preserves overhang detection).
+    const SHADOW_PROBE_OFFSET = 0.0055;
+
+    const slicerOpts = { flatoff: 0.001 };
+    const slicer = new cam_slicer(widget, slicerOpts);
+    // Bracket each detected zFlat both tightly (z -> z+0.001 via flatoff, z-0.002 -> z-0.001)
+    // for 0.001 mm accuracy on aligned flats and at +/-0.006 mm to clear the +/-0.005 mm
+    // quantization window from slicer-cam's zDecimal = 2 (important when precision == 0
+    // or flats sit on fractional/imperial heights like 4.7625 mm).
+    const zFlats = Object.keys(slicer.zFlat)
+        .map(Number)
+        .map(z => [z + 0.006, z, z - 0.002, z - 0.006])
+        .flat();
+
+    // Reuse Drill-style interval precision (default 1 mm when unspecified).
+    const rawPrecision = Number(rec?.precision ?? 1);
+    const precision = Number.isFinite(rawPrecision) ? Math.max(0, rawPrecision) : 1;
+    const intervals = precision === 0
+        ? []
+        : slicer.interval(precision, { fit: false, off: -0.01, flats: true });
+
+    // Ensure slightly non-flat top/bottom ends are still sampled cleanly.
+    const extraZs = [];
+    if (
+        slicer.bounds &&
+        Number.isFinite(slicer.bounds.min.z) &&
+        Number.isFinite(slicer.bounds.max.z) &&
+        slicer.bounds.max.z > slicer.bounds.min.z + 0.01
+    ) {
+        extraZs.push(slicer.bounds.min.z + 0.002, slicer.bounds.max.z - 0.002);
+    }
+
+    const zees = [...zFlats, ...intervals, ...extraZs];
+    const indices = [...new Set(
+        zees
+            .map(val => parseFloat(val).round(5))
+            .filter(z => Number.isFinite(z))
+    )];
+
+    const slices = [];
+    const sliceOpts = {
+        each: slice => slices.push(slice),
+        progress: (num, total) => onProgress?.((num / Math.max(1, total)) * 0.5, 'slice')
+    };
+    await slicer.slice(indices, sliceOpts);
+    // Process strictly top-to-bottom so higherOuterPolys tracks overhangs accurately.
+    slices.sort((a, b) => b.z - a.z);
+
+    const clusters = [];
+    const higherOuterPolys = [];
+    let shadowedCylinders = false;
+
+    /**
+     * Validate a single circular loop (internal hole or external boss) at sliceZ,
+     * check top-down accessibility/overhangs, and append it to its matching cluster.
+     */
+    const tryRegisterCircle = (poly, sliceZ, interior, shadowPolys) => {
+        if (!poly || !poly.points || poly.points.length < 7) {
+            return;
+        }
+        // Check circularity before fitting a circle center to reject non-circular slots early.
+        if (poly.circularity() < 0.98) {
+            return;
+        }
+        const center = poly.calcCircleCenter();
+        if (!center) {
+            return;
+        }
+        const area = poly.area();
+        const diam = Math.sqrt(area / Math.PI) * 2;
+        if (!Number.isFinite(diam) || diam <= MIN_DIAM) {
+            return;
+        }
+
+        if (interior) {
+            // Exact same shadow check used by Drill holes().
+            if (shadowPolys && center.isInPolygon(shadowPolys)) {
+                shadowedCylinders = true;
+                return;
+            }
+        } else {
+            // External boss is shadowed only if a strictly larger outer face sits ABOVE it.
+            // Lower base plates below the boss do NOT shadow access from +Z.
+            const isOverhung = higherOuterPolys.some(entry =>
+                entry.z > sliceZ + 0.02 &&
+                entry.area > area * 1.05 &&
+                center.isInPolygon([entry.poly])
+            );
+            if (isOverhung) {
+                shadowedCylinders = true;
+                return;
+            }
+        }
+
+        const sample = { x: center.x, y: center.y, z: sliceZ, area, diam, interior };
+        // Cluster strictly by orientation (interior vs exterior) AND 2D center proximity
+        // so concentric hollow bosses keep their inner bore and outer wall separate.
+        for (const cluster of clusters) {
+            if (cluster.interior !== interior) {
+                continue;
+            }
+            const centerDiff = Math.max(0.1, Math.min(cluster.diam, diam) * 0.05);
+            if (Math.hypot(cluster.x - center.x, cluster.y - center.y) <= centerDiff) {
+                cluster.samples.push(sample);
+                // Keep running mean center updated for stable clustering on slightly noisy meshes.
+                const count = cluster.samples.length;
+                cluster.x = (cluster.x * (count - 1) + center.x) / count;
+                cluster.y = (cluster.y * (count - 1) + center.y) / count;
+                return;
+            }
+        }
+        clusters.push({
+            x: center.x,
+            y: center.y,
+            diam,
+            interior,
+            samples: [sample]
+        });
+    };
+
+    for (let i = 0; i < slices.length; i++) {
+        const slice = slices[i];
+        if (slice.tops?.length) {
+            const shadow = await widget.shadowAt(slice.z + SHADOW_PROBE_OFFSET);
+            for (const top of slice.tops) {
+                // Evaluate outer loop as an external circular boss candidate.
+                tryRegisterCircle(top, slice.z, false, shadow);
+                // Evaluate inner loops as internal hole candidates.
+                if (top.inner?.length) {
+                    for (const innerPoly of top.inner) {
+                        tryRegisterCircle(innerPoly, slice.z, true, shadow);
+                    }
+                }
+            }
+            // Record this slice's outer loops after evaluating the slice so loops at
+            // the same Z do not falsely overhang one another.
+            for (const top of slice.tops) {
+                higherOuterPolys.push({ z: slice.z, area: top.area(), poly: top });
+            }
+        }
+        onProgress?.(0.5 + (i / Math.max(1, slices.length)) * 0.25, 'recognize circles');
+    }
+
+    const detected = [];
+    for (let i = 0; i < clusters.length; i++) {
+        const samples = clusters[i].samples.sort((a, b) => b.z - a.z);
+        if (!samples.length) {
+            continue;
+        }
+
+        let run = {
+            zTop: samples[0].z,
+            zBot: samples[0].z,
+            sumX: samples[0].x,
+            sumY: samples[0].y,
+            sumArea: samples[0].area,
+            count: 1,
+            refArea: samples[0].area,
+            interior: samples[0].interior
+        };
+
+        const flushRun = () => {
+            const depth = run.zTop - run.zBot;
+            if (depth >= MIN_DEPTH) {
+                const avgArea = run.sumArea / run.count;
+                const diam = Math.sqrt(avgArea / Math.PI) * 2;
+                detected.push({
+                    x: run.sumX / run.count,
+                    y: run.sumY / run.count,
+                    z: run.zTop,
+                    depth,
+                    area: avgArea,
+                    diam,
+                    interior: run.interior,
+                    selected: false
+                });
+            }
+        };
+
+        for (let s = 1; s < samples.length; s++) {
+            const sample = samples[s];
+            const avgArea = (sample.area + run.refArea) / 2;
+            const sameArea = Math.abs(sample.area - run.refArea) < avgArea * AREA_TOLERANCE;
+            // Skip redundant slice hits at practically identical Z and area.
+            if (sameArea && Math.abs(sample.z - run.zBot) < 1e-4) {
+                continue;
+            }
+            if (sameArea) {
+                run.zBot = sample.z;
+                run.sumX += sample.x;
+                run.sumY += sample.y;
+                run.sumArea += sample.area;
+                run.count++;
+                run.refArea = run.sumArea / run.count;
+            } else {
+                flushRun();
+                run = {
+                    zTop: sample.z,
+                    zBot: sample.z,
+                    sumX: sample.x,
+                    sumY: sample.y,
+                    sumArea: sample.area,
+                    count: 1,
+                    refArea: sample.area,
+                    interior: sample.interior
+                };
+            }
+        }
+        flushRun();
+        onProgress?.(0.75 + (i / Math.max(1, clusters.length)) * 0.25, 'assemble cylinders');
+    }
+
+    widget.shadowedThreadCylinders = shadowedCylinders;
+    widget.threadCylinders = detected;
+    return detected;
 }
 
 function cutTabs(tabs, offset) {

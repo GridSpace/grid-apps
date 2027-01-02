@@ -57,3 +57,5 @@ The Origin tab controls the origin of the part and allows configuration in the f
 
 The Expert tab controls advanced options for CAM mode, which can speed up slicing but may generate tool crashes.  
 Use with caution.
+
+- **Enable Arcs** (with tolerance and resolution controls) — Allows supported operations to emit circular arc commands. When enabled, the [Thread](./ops#thread) operation outputs true 3D helical `G2`/`G3` arcs split into segments of `≤ 90°` with `I`/`J` offsets and simultaneous `Z` motion instead of linearized `G1` moves.

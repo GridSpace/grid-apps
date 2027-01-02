@@ -187,6 +187,39 @@ function normalize(settings) {
     fill_cull_many(settings.sproc.LASER, defaults.laser.p);
     fill_cull_once(settings.controller, template.controller);
 
+    // Migrate legacy user tool libraries that predate threadmill tools so default
+    // camThreadTool always resolves to an actual threadmill cutter rather than
+    // silently falling back to an endmill.
+    if (Array.isArray(settings.tools)) {
+        if (!settings.tools.some(tool => tool?.type === 'threadmill')) {
+            const usedIds = new Set(settings.tools.map(tool => tool?.id));
+            const usedNumbers = new Set(settings.tools.map(tool => tool?.number));
+            let nextNumber = Math.max(0, ...settings.tools.map(tool => Number(tool?.number) || 0)) + 1;
+            let nextFallbackId = Math.max(1000, ...settings.tools.map(tool => Number(tool?.id) || 0)) + 1;
+            for (const templateTool of template.tools.filter(tool => tool?.type === 'threadmill')) {
+                const clonedTool = clone(templateTool);
+                if (usedIds.has(clonedTool.id)) {
+                    while (usedIds.has(nextFallbackId)) nextFallbackId++;
+                    clonedTool.id = nextFallbackId;
+                }
+                if (usedNumbers.has(clonedTool.number)) {
+                    while (usedNumbers.has(nextNumber)) nextNumber++;
+                    clonedTool.number = nextNumber;
+                }
+                usedIds.add(clonedTool.id);
+                usedNumbers.add(clonedTool.number);
+                settings.tools.push(clonedTool);
+            }
+        }
+        const firstThreadMill = settings.tools.find(tool => tool?.type === 'threadmill');
+        if (firstThreadMill && settings.process && 'camThreadTool' in settings.process) {
+            const hasValidThreadTool = settings.tools.some(tool => tool?.id === settings.process.camThreadTool);
+            if (!hasValidThreadTool) {
+                settings.process.camThreadTool = firstThreadMill.id;
+            }
+        }
+    }
+
     return settings;
 }
 
@@ -516,6 +549,30 @@ export const conf = {
                 camHelicalStartAngle: 0,
                 camHelicalThru: 0,
                 camHelicalTool: 1000,
+                camThreadAllowAnyTool: false,
+                camThreadBottomClear: 0.5,
+                camThreadDepth: 0,
+                camThreadDirection: "climb",
+                camThreadFeedComp: true,
+                camThreadFromTop: false,
+                camThreadHand: "right",
+                camThreadMetricPreset: "M6x1.0",
+                camThreadPasses: 2,
+                camThreadPitch: 1.0,
+                camThreadPitchOffset: 0,
+                camThreadRadialDepth: 0,
+                camThreadRefDiam: "minor",
+                camThreadSpeed: 400,
+                camThreadSpindle: 1000,
+                camThreadSpringPasses: 1,
+                camThreadStandard: "metric",
+                camThreadStepMode: "constant-area",
+                camThreadThru: 0,
+                camThreadTool: 1007,
+                camThreadTopOffset: 0,
+                camThreadUncPreset: "1/4-20",
+                camThreadUnfPreset: "1/4-28",
+                camThreadDownSpeed: 200,
                 camIndexAbs: true,
                 camIndexAxis: 0,
                 camInnerFirst: false,
@@ -916,6 +973,38 @@ export const conf = {
                 flute_diam: 0.25,
                 flute_len:  2,
                 taper_tip: 0,
+            },
+            {
+                id: 1007,
+                number: 8,
+                type: "threadmill",
+                name: "thread M6 4mm",
+                metric: true,
+                shaft_diam: 6,
+                shaft_len: 20,
+                flute_diam: 4,
+                flute_len: 16,
+                taper_tip: 0,
+                neck_diam: 2.4,
+                thread_angle: 60,
+                thread_teeth: 1,
+                thread_pitch: 0,
+            },
+            {
+                id: 1008,
+                number: 9,
+                type: "threadmill",
+                name: "thread 1/4-20",
+                metric: false,
+                shaft_diam: 0.25,
+                shaft_len: 1,
+                flute_diam: 0.18,
+                flute_len: 0.65,
+                taper_tip: 0,
+                neck_diam: 0.11,
+                thread_angle: 60,
+                thread_teeth: 1,
+                thread_pitch: 0,
             }
         ],
         // currently selected device (current mode)

@@ -1,11 +1,11 @@
 /** Copyright Stewart Allen <sa@grid.space> -- All Rights Reserved */
 
 import { codec } from '../../../core/codec.js';
-import { cam_slice_pre, cam_slice, holes, traces } from './slice.js';
+import { cam_slice_pre, cam_slice, holes, thread_cylinders, traces } from './slice.js';
 import { cam_prepare } from './prepare.js';
 import { cam_export } from './export.js';
 import { tool as mesh_tool } from '../../../../mesh/tool.js';
-import { cylinder_poly_find } from './slice.js';
+import { cylinder_poly_find, cylinder_find_matching } from './slice.js';
 
 import { init as init_2d } from './anim-2d.js';
 import { init as init_3d } from './anim-3d.js';
@@ -108,6 +108,60 @@ function init(worker) {
             send.done({error});
         }
     }
+
+    dispatch.cam_thread_cylinders = async function(data, send) {
+        const { settings, rec, index } = data;
+        const indexed = Boolean(settings?.process?.camStockIndexed);
+        const widgets = Object.values(worker.cache);
+        const fresh = [];
+
+        for (let [i, widget] of widgets.entries()) {
+            // Preserve current indexed orientation when slicing for cylinder detection.
+            if (indexed) {
+                widget.setIndexed(true);
+                if (index !== undefined && index !== false) {
+                    widget.setAxisIndex(index ? -index : 0);
+                }
+            } else {
+                widget.setIndexed(false);
+                widget.setAxisIndex(0);
+            }
+            const detected = await thread_cylinders(settings, widget, rec, (prog, msg) => {
+                send.data({ progress: (i / widgets.length) + (prog / widgets.length), msg });
+            });
+            if (detected) {
+                fresh.push(widget);
+            }
+        }
+
+        send.done(codec.encode(fresh.map(widget => ({
+            id: widget.id,
+            cylinders: widget.threadCylinders,
+            shadowed: widget.shadowedThreadCylinders
+        }))));
+    };
+
+    dispatch.cam_cylinder_match = async function(data, send) {
+        const { id, targets, tolerance, settings, rec, index } = data;
+        const indexed = Boolean(settings?.process?.camStockIndexed);
+        const widget = worker.cache[id];
+        if (widget) {
+            if (indexed) {
+                widget.setIndexed(true);
+                if (index !== undefined && index !== false) {
+                    widget.setAxisIndex(index ? -index : 0);
+                }
+            } else {
+                widget.setIndexed(false);
+                widget.setAxisIndex(0);
+            }
+        }
+        try {
+            send.done(await cylinder_find_matching(widget, targets, tolerance, settings, rec));
+        } catch (error) {
+            send.done({ error });
+        }
+    };
 }
 
 export const CAM = {

@@ -62,6 +62,8 @@ Animate can show if your gode will collide with the stock, cut too deep, or cut 
 
 ![](/img/CAM/animate.gif)
 
+For [Thread](ops#thread) operations, Kiri:Moto's 2D heightmap animator automatically activates local 3D CSG patches around threaded features so undercut internal and external threads render accurately alongside preceding and subsequent operations. In indexed/3D animation mode, thread mills render using their revolved toothed cutter geometry.
+
 ---
 
 ## Export

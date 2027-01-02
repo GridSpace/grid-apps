@@ -1,5 +1,7 @@
 /** Copyright Stewart Allen <sa@grid.space> -- All Rights Reserved */
 
+import { getThreadSelectLists } from '../mode/cam/core/threads.js';
+
 // COLOR table has been migrated to src/kiri/app/color/ scheme system
 
 const LISTS = {
@@ -143,12 +145,15 @@ const LISTS = {
         // { name: "alternating" },
     ],
     camtool: [
-        { name: "flat end",   id: "endmill" },
-        { name: "ball end",   id: "ballmill" },
-        { name: "taper tip",  id: "tapermill" },
-        { name: "taper ball", id: "taperball" },
-        { name: "drill bit",  id: "drill" },
-    ]
+        { name: "flat end",    id: "endmill" },
+        { name: "ball end",    id: "ballmill" },
+        { name: "taper tip",   id: "tapermill" },
+        { name: "taper ball",  id: "taperball" },
+        { name: "drill bit",   id: "drill" },
+        { name: "thread mill", id: "threadmill" },
+    ],
+    // Merge thread standard, preset, handedness, direction, and stepover lists.
+    ...getThreadSelectLists()
 };
 
 // primary device mode

@@ -500,6 +500,10 @@ export function init_input() {
         ui.toolShaftDiam,
         ui.toolShaftLen,
         ui.toolTaperTip,
+        ui.toolNeckDiam,
+        ui.toolThreadAngle,
+        ui.toolThreadTeeth,
+        ui.toolThreadPitch,
     ], updateTool);
 
     ui.toolMetric.onclick = updateTool;

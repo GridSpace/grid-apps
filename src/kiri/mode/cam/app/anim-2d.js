@@ -119,15 +119,17 @@ Object.assign(client, {
     }
 });
 
-function meshAdd(id, ind, pos, sab) {
+function meshAdd(id, ind, pos, sab, ilen, plen) {
     const geo = new THREE.BufferGeometry();
     if (sab) {
         // use array buffer shared with worker
         pos = new Float32Array(sab);
     }
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    if (ind.length) {
-        geo.setIndex(new THREE.BufferAttribute(new Uint32Array(ind), 1));
+    const posArray = plen !== undefined ? pos.subarray(0, plen * 3) : pos;
+    geo.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+    if (ind && ind.length) {
+        const indArray = ilen !== undefined ? ind.subarray(0, ilen) : (ind instanceof Uint32Array ? ind : new Uint32Array(ind));
+        geo.setIndex(new THREE.BufferAttribute(indArray, 1));
     }
     let mesh;
     if (asPoints) {
@@ -150,6 +152,9 @@ function meshAdd(id, ind, pos, sab) {
         mesh = new THREE.Mesh(geo, material);
         mesh.renderOrder = -10;
     }
+    // Retain backing typed arrays for incremental Manifold patch buffer updates.
+    mesh.pos = pos;
+    mesh.ind = ind;
     space.world.add(mesh);
     meshes[id] = mesh;
 }
@@ -163,9 +168,34 @@ function meshUpdates(id) {
     space.update();
 }
 
+function meshPatchUpdate(update) {
+    const { id, ind, pos, ilen, plen } = update;
+    const mesh = meshes[id];
+    if (!mesh) {
+        return; // animate cancelled
+    }
+    const geo = mesh.geometry;
+    mesh.pos = pos || mesh.pos;
+    mesh.ind = ind || mesh.ind;
+    geo.setAttribute('position', new THREE.BufferAttribute(mesh.pos.subarray(0, plen * 3), 3));
+    geo.setIndex(new THREE.BufferAttribute(mesh.ind.subarray(0, ilen), 1));
+    geo.attributes.position.needsUpdate = true;
+    geo.index.needsUpdate = true;
+    // Flat-shaded materials derive per-face normals in the fragment shader, so skipping
+    // vertex normal recomputation avoids redundant CPU work on every patch frame.
+    if (!mesh.material?.flatShading) {
+        geo.computeVertexNormals();
+    }
+    space.update();
+}
+
 function deleteMesh(id) {
-    space.world.remove(meshes[id]);
-    delete meshes[id];
+    const mesh = meshes[id];
+    if (mesh) {
+        space.world.remove(mesh);
+        mesh.geometry?.dispose?.();
+        delete meshes[id];
+    }
 }
 
 function toggleModel(ev,bool) {
@@ -251,11 +281,37 @@ function checkMeshCommands(data) {
         return;
     }
     if (data.mesh_add) {
-        const { id, ind, pos, offset, sab } = data.mesh_add;
-        meshAdd(id, ind, pos, sab);
+        const { id, ind, pos, offset, sab, ilen, plen } = data.mesh_add;
+        meshAdd(id, ind, pos, sab, ilen, plen);
         space.refresh();
         if (offset) {
             posOffset = offset;
+        }
+    }
+    if (data.mesh_index_update) {
+        const { id, ind, cutout } = data.mesh_index_update;
+        const mesh = meshes[id];
+        if (mesh && cutout && mesh.geometry?.index?.array) {
+            // Apply incremental heightmap cutout rectangle in-place without cloning gridInd.
+            const targetInd = mesh.geometry.index.array;
+            const quadsY = cutout.gridY - 1;
+            for (let gx = cutout.gx0 + 1; gx <= cutout.gx1; gx++) {
+                for (let gy = cutout.gy0 + 1; gy <= cutout.gy1; gy++) {
+                    const base = ((gx - 1) * quadsY + (gy - 1)) * 6;
+                    targetInd[base] = 0;
+                    targetInd[base + 1] = 0;
+                    targetInd[base + 2] = 0;
+                    targetInd[base + 3] = 0;
+                    targetInd[base + 4] = 0;
+                    targetInd[base + 5] = 0;
+                }
+            }
+            mesh.geometry.index.needsUpdate = true;
+            space.update();
+        } else if (mesh && ind) {
+            mesh.geometry.setIndex(new THREE.BufferAttribute(ind, 1));
+            mesh.geometry.index.needsUpdate = true;
+            space.update();
         }
     }
     if (data.mesh_del) {
@@ -270,12 +326,19 @@ function checkMeshCommands(data) {
             mesh.position.z = pos.z;
             space.update();
         }
-        label.x.value = (pos.x - origin.x).toFixed(2);
-        label.y.value = (pos.y + origin.y).toFixed(2);
-        label.z.value = (pos.z - origin.z).toFixed(2);
+        // Only update cutter XYZ readout for tool meshes (not stock id 0 or patches >= 1000).
+        if (id !== 0 && id < 1000) {
+            label.x.value = (pos.x - origin.x).toFixed(2);
+            label.y.value = (pos.y + origin.y).toFixed(2);
+            label.z.value = (pos.z - origin.z).toFixed(2);
+        }
     }
     if (data.mesh_update) {
-        meshUpdates(data.id);
+        if (typeof data.mesh_update === 'object') {
+            meshPatchUpdate(data.mesh_update);
+        } else {
+            meshUpdates(data.id);
+        }
     }
 }
 

@@ -39,6 +39,7 @@ export function cam_export(print, online) {
         maxZd = spro.camFastFeedZ,
         maxXYd = spro.camFastFeed,
         decimals = base.config.gcode_decimals || 3,
+        outDecimals = decimals,
         pos = { x: null, y: null, z: null, a: undefined, f: null, t: null, emit: null },
         line,
         cidx,
@@ -160,24 +161,28 @@ export function cam_export(print, online) {
             }
             if (line.indexOf('G20') === 0) {
                 factor = 1 / 25.4;
+                // Inch output needs at least 5 decimal places (0.00001 in ≈ 0.000254 mm) so
+                // rounded helical arc X/Y/I/J stay well inside GRBL's 0.005 mm radius tolerance.
+                outDecimals = Math.max(decimals, 5);
                 consts.top = (offset ? dev.bedDepth : dev.bedDepth / 2) * factor;
                 consts.left = (offset ? 0 : -dev.bedWidth / 2) * factor;
                 consts.right = (offset ? dev.bedWidth : dev.bedWidth / 2) * factor;
                 consts.bottom = (offset ? 0 : -dev.bedDepth / 2) * factor;
             } else if (line.indexOf('G21') === 0) {
                 factor = 1;
+                outDecimals = decimals;
             }
             append(line);
         }
     }
 
-    function add0(val, opt) {
+    function add0(val, opt, dec = outDecimals) {
         let s = val.toString(),
             d = s.indexOf(".");
-        if (d < 0 && decimals > 0) {
+        if (d < 0 && dec > 0) {
             return opt ? s : s + '.0';
         } else {
-            return val.toFixed(decimals);
+            return val.toFixed(dec);
         }
     }
 
@@ -208,9 +213,10 @@ export function cam_export(print, online) {
             return;
         }
 
-        newpos.x = util.round(newpos.x, decimals);
-        newpos.y = util.round(newpos.y, decimals);
-        newpos.z = util.round(newpos.z, decimals);
+        const roundDigits = Math.max(decimals, outDecimals);
+        newpos.x = util.round(newpos.x, roundDigits);
+        newpos.y = util.round(newpos.y, roundDigits);
+        newpos.z = util.round(newpos.z, roundDigits);
 
         // on tool change
         let changeTool = !(out.tool && pos.t) || out.tool.getID() !== pos.t.getID();
@@ -294,14 +300,51 @@ export function cam_export(print, online) {
             dy = opt.dy || newpos.y - pos.y,
             dz = opt.dz || newpos.z - pos.z,
             da = newpos.a != pos.a,
-            gv = (dz >= 0 && out.emit >= 0 && out.emit <= 3) ? out.emit : 1,
-            gn = `G${gv}`,
+            allowArc = (out.emit === 2 || out.emit === 3) && (dz >= 0 || out.helical),
+            gv = allowArc ? out.emit : ((dz >= 0 && out.emit >= 0 && out.emit <= 1) ? out.emit : 1);
+
+        // If an odd number of XY sign flips (from ;; SCALE and/or outputInvertX/Y) is active,
+        // reverse G2 <-> G3 handedness to match the mirrored coordinate system.
+        const invertX = !!spro.outputInvertX;
+        const invertY = !!spro.outputInvertY;
+        const flipX = (scale.x < 0) !== invertX;
+        const flipY = (scale.y < 0) !== invertY;
+        if ((gv === 2 || gv === 3) && (flipX !== flipY)) {
+            gv = gv === 2 ? 3 : 2;
+        }
+
+        let gn = `G${gv}`,
             speed = out.speed,
-            arc = out.emit == 2 || out.emit == 3,
+            arc = gv === 2 || gv === 3,
             center = out.center,
             nl = (compact_output && lastGn === gn) ? [] : [gn],
-            dist = Math.sqrt(dx * dx + dy * dy + dz * dz),
-            zDown = dz < 0 && dist > 0,
+            linearDist = Math.sqrt(dx * dx + dy * dy + dz * dz),
+            dist = linearDist;
+
+        // Compute true swept arc / helical distance from start-to-center and end-to-center angles
+        // so time estimates and Z-feed throttling are accurate for any arc sweep angle.
+        if (arc && center) {
+            const effI = center.x * (scale?.x ?? 1) * (invertX ? -1 : 1);
+            const effJ = center.y * (scale?.y ?? 1) * (invertY ? -1 : 1);
+            const arcRadius = Math.hypot(effI, effJ);
+            if (arcRadius > 1e-9) {
+                const startAngle = Math.atan2(-effJ, -effI);
+                const endAngle = Math.atan2(dy - effJ, dx - effI);
+                let sweep = gv === 2 ? (startAngle - endAngle) : (endAngle - startAngle);
+                if (sweep < -1e-9) {
+                    sweep += Math.PI * 2;
+                }
+                if (sweep <= 1e-9 && Math.hypot(dx, dy) < 1e-6) {
+                    sweep = Math.PI * 2;
+                }
+                const arcXY = arcRadius * sweep;
+                dist = Math.hypot(arcXY, dz);
+            }
+        }
+
+        // Enforce camFastFeedZ on all downward moves including steep helical arcs; normal thread
+        // helices have dist >> |dz|, so maxZd * dist / |dz| leaves their compensated feed intact.
+        let zDown = dz < 0 && dist > 0,
             zMaxFeed = zDown && maxZd ? maxZd * dist / Math.abs(dz) : undefined,
             maxf = zDown && zMaxFeed ? Math.min(maxXYd || zMaxFeed, zMaxFeed) : maxXYd || speed,
             feed = Math.min(speed || maxf, maxf),
@@ -338,15 +381,19 @@ export function cam_export(print, online) {
         }
         if (da) {
             pos.a = newpos.a;
-            nl.append(space).append(axis.A).append(add0(consts.pos_a = pos.a));
+            nl.append(space).append(axis.A).append(add0(consts.pos_a = pos.a, false, decimals));
         }
         if (newFeed) {
             pos.f = feed;
-            nl.append(space).append(axis.F).append(add0(consts.feed = feed * factor, true));
+            nl.append(space).append(axis.F).append(add0(consts.feed = feed * factor, true, decimals));
         }
-        if (arc) {
-            nl.append(space).append(axis.I).append(add0(center.x * factor, true))
-                .append(space).append(axis.J).append(add0(center.y * factor, true));
+        if (arc && center) {
+            // I and J are incremental relative to arc start: apply scale and axis
+            // inversion only (never origin translation offsets).
+            const relI = center.x * (scale?.x ?? 1) * (invertX ? -1 : 1) * factor;
+            const relJ = center.y * (scale?.y ?? 1) * (invertY ? -1 : 1) * factor;
+            nl.append(space).append(axis.I).append(add0(relI, true))
+                .append(space).append(axis.J).append(add0(relJ, true));
         }
 
         // temp hack to support RML1 dialect from a file extensions trigger
@@ -404,7 +451,10 @@ export function cam_export(print, online) {
                 if (map.Y) scale.y = map.Y;
                 if (map.Z) scale.z = map.Z;
                 if (map.A) scale.a = map.A;
-                if (map.DEC !== undefined) decimals = parseInt(map.DEC);
+                if (map.DEC !== undefined) {
+                    decimals = parseInt(map.DEC);
+                    outDecimals = factor < 1 ? Math.max(decimals, 5) : decimals;
+                }
                 console.log('export scaling applied', map);
             } catch (e) {
                 console.log('malformed scale directive', line);
@@ -413,6 +463,7 @@ export function cam_export(print, online) {
             rewrite_comments = true;
         } else if (line.indexOf(';; DECIMALS') === 0) {
             decimals = parseInt(line.split('=')[1].trim() || 3) || 3;
+            outDecimals = factor < 1 ? Math.max(decimals, 5) : decimals;
         } else if (line.indexOf(';; COMPACT-OUTPUT') === 0) {
             compact_output = true;
             stripComments = true;
