@@ -797,6 +797,89 @@ console.log('5) Testing OpThread descriptor objects & thread_cylinders()...');
         assertClose(inner.z, 14.0, 'hollow boss bore top Z', 0.05);
         plate.delete(); boss.delete(); bore.delete(); part.delete();
     }
+
+    // Real Widget.shadowAt() regression tests for blind-hole depth and overhang shadowing.
+    // Stub codec.decode because importing core/codec.js starts a background timer that keeps Node alive.
+    const stubDecode = x => x;
+    const widgetMod = await loadVmModule('src/kiri/core/widget.js', {
+        '../core/codec.js': { decode: stubDecode },
+        '../../mesh/util.js': { util: {} },
+        '../../mesh/tool.js': { tool: {} },
+        '../../geo/points.js': { verticesToPoints: () => [] },
+        '../../geo/point.js': { newPoint },
+        '../../geo/polygon.js': { newPolygon },
+        '../../geo/polygons.js': { polygons: POLY },
+        '../../geo/slicer.js': geoSlicer
+    });
+    const makeRealShadowWidget = (verts) => {
+        const widget = new widgetMod.Widget();
+        widget.cache = {};
+        widget.getGeoVertices = () => verts;
+        const bounds = new THREE.Box3();
+        for (let i = 0; i < verts.length; i += 3) {
+            bounds.expandByPoint(new THREE.Vector3(verts[i], verts[i + 1], verts[i + 2]));
+        }
+        widget.getBoundingBox = () => bounds;
+        widget.track = {
+            top: bounds.max.z,
+            indexed: false,
+            indexRad: 0,
+            box: { d: bounds.max.z - bounds.min.z }
+        };
+        return widget;
+    };
+
+    // Blind hole on integer flats (Z in [2, 10], Ø2.5 mm, depth 8.0 mm) with real shadowAt().
+    {
+        const block = Instance.Manifold.cube([15, 15, 10], false).translate(-7.5, -7.5, 0);
+        const bore = Instance.Manifold.cylinder(9, 1.25, 1.25, 48, false).translate(0, 0, 2);
+        const part = Instance.Manifold.difference(block, bore);
+        const verts = extractFlatVerts(part);
+        for (const precision of [1, 0]) {
+            const widget = makeRealShadowWidget(verts);
+            const detected = await sliceMod.thread_cylinders(baseSettings, widget, { precision });
+            const hole = detected.find(c => c.interior && Math.abs(c.diam - 2.5) < 0.1);
+            assert.ok(hole, `real-shadow integer blind hole precision=${precision}: ${JSON.stringify(detected)}`);
+            assertClose(hole.diam, 2.5, `real-shadow integer blind hole diam precision=${precision}`, 0.1);
+            assertClose(hole.z, 10.0, `real-shadow integer blind hole top Z precision=${precision}`, 0.01);
+            assertClose(hole.depth, 8.0, `real-shadow integer blind hole depth precision=${precision}`, 0.01);
+            assert.equal(hole.interior, true);
+            assert.equal(widget.shadowedThreadCylinders, false, `integer blind hole precision=${precision} must not self-shadow`);
+        }
+        part.delete(); bore.delete(); block.delete();
+    }
+
+    // Blind hole on fractional/imperial non-0.01-aligned flats (Z in [4.7625, 9.526], depth 4.7635 mm).
+    {
+        const block = Instance.Manifold.cube([15, 15, 9.526], false).translate(-7.5, -7.5, 0);
+        const bore = Instance.Manifold.cylinder(6, 1.25, 1.25, 48, false).translate(0, 0, 4.7625);
+        const part = Instance.Manifold.difference(block, bore);
+        const verts = extractFlatVerts(part);
+        for (const precision of [1, 0]) {
+            const widget = makeRealShadowWidget(verts);
+            const detected = await sliceMod.thread_cylinders(baseSettings, widget, { precision });
+            const hole = detected.find(c => c.interior && Math.abs(c.diam - 2.5) < 0.1);
+            assert.ok(hole, `real-shadow fractional blind hole precision=${precision}: ${JSON.stringify(detected)}`);
+            assertClose(hole.depth, 4.7635, `real-shadow fractional blind hole depth precision=${precision}`, 0.015);
+            assert.equal(widget.shadowedThreadCylinders, false, `fractional blind hole precision=${precision} must not self-shadow`);
+        }
+        part.delete(); bore.delete(); block.delete();
+    }
+
+    // Truly shadowed underside blind hole (bottom-open cavity Z in [0, 6] capped to Z=10).
+    {
+        const block = Instance.Manifold.cube([15, 15, 10], false).translate(-7.5, -7.5, 0);
+        const cavity = Instance.Manifold.cylinder(7, 1.25, 1.25, 48, false).translate(0, 0, -1);
+        const part = Instance.Manifold.difference(block, cavity);
+        const verts = extractFlatVerts(part);
+        for (const precision of [1, 0]) {
+            const widget = makeRealShadowWidget(verts);
+            const detected = await sliceMod.thread_cylinders(baseSettings, widget, { precision });
+            assert.equal(detected.length, 0, `capped underside cavity precision=${precision} must be shadowed: ${JSON.stringify(detected)}`);
+            assert.equal(widget.shadowedThreadCylinders, true, `capped underside cavity precision=${precision} must set shadowedThreadCylinders`);
+        }
+        part.delete(); cavity.delete(); block.delete();
+    }
 }
 
 console.log('ALL THREADING TESTS PASSED!');

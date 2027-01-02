@@ -897,12 +897,21 @@ export async function thread_cylinders(settings, widget, rec = {}, onProgress) {
     const MIN_DEPTH = 0.1;         // Filter wafer-thin flat/chamfer slice artifacts (mm)
     const MIN_DIAM = 0.1;          // Ignore degenerate micro-loops (mm)
     const AREA_TOLERANCE = 0.05;   // 5% area threshold splits stepped bores/bosses
+    // Widget.shadowAt(z) probes downward by 0.005 mm (z - 0.005) to capture flats with FP noise.
+    // Offset by +0.0055 mm so the effective probe sits at slice.z + 0.0005 mm:
+    //   - strictly above a blind-hole floor at slice.z - 0.001 (prevents self-shadowing),
+    //   - strictly below an overhanging roof at slice.z + 0.001 (preserves overhang detection).
+    const SHADOW_PROBE_OFFSET = 0.0055;
 
     const slicerOpts = { flatoff: 0.001 };
     const slicer = new cam_slicer(widget, slicerOpts);
+    // Bracket each detected zFlat both tightly (z -> z+0.001 via flatoff, z-0.002 -> z-0.001)
+    // for 0.001 mm accuracy on aligned flats and at +/-0.006 mm to clear the +/-0.005 mm
+    // quantization window from slicer-cam's zDecimal = 2 (important when precision == 0
+    // or flats sit on fractional/imperial heights like 4.7625 mm).
     const zFlats = Object.keys(slicer.zFlat)
         .map(Number)
-        .map(z => [z, z - 0.002])
+        .map(z => [z + 0.006, z, z - 0.002, z - 0.006])
         .flat();
 
     // Reuse Drill-style interval precision (default 1 mm when unspecified).
@@ -1014,7 +1023,7 @@ export async function thread_cylinders(settings, widget, rec = {}, onProgress) {
     for (let i = 0; i < slices.length; i++) {
         const slice = slices[i];
         if (slice.tops?.length) {
-            const shadow = await widget.shadowAt(slice.z);
+            const shadow = await widget.shadowAt(slice.z + SHADOW_PROBE_OFFSET);
             for (const top of slice.tops) {
                 // Evaluate outer loop as an external circular boss candidate.
                 tryRegisterCircle(top, slice.z, false, shadow);
